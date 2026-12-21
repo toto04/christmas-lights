@@ -23,11 +23,11 @@ function synth(angles: number[], dropout: number, strands = [200, 200, 200, 200]
     const points = [];
     for (const l of truth.leds) {
       if (r() < dropout) continue;
-      const w = -l.x * Math.sin(th) + l.y * Math.cos(th); // depth axis
+      const w = -(l.x * Math.cos(th) + l.y * Math.sin(th)); // depth axis (camera sits at +(cos θ, sin θ))
       const m = D / (D + w);
       points.push({
         i: l.i,
-        u: ou + f * m * (l.x * Math.cos(th) + l.y * Math.sin(th)) + (r() - 0.5) * 1.5,
+        u: ou + f * m * (-l.x * Math.sin(th) + l.y * Math.cos(th)) + (r() - 0.5) * 1.5,
         v: ov - f * m * l.z + (r() - 0.5) * 1.5,
         weight: 1,
       });

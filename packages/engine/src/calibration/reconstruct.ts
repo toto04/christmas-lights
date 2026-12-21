@@ -10,8 +10,9 @@ export interface ViewInput { angleDeg: number; det: ViewDetections }
  * opposite-view averaging, interpolation of missing LEDs along the index within each strand, outlier fixing,
  * and GIFT normalisation (base centre at origin, x/y in [-1,1], z proportional).
  *
- * Convention: the image u axis of a view at angle θ is the world direction (cos θ, sin θ), i.e. views 0/180
- * give ±x and views 90/270 give ±y. Image v points down, so height = -v.
+ * Convention (matches synth.ts): the camera of a view at angle θ sits at world direction (cos θ, sin θ) looking at
+ * the trunk; image u (right) is the world direction (-sin θ, cos θ). So views 0/180 see ±y and 90/270 see ∓x.
+ * Image v points down, so height = -v.
  */
 export function reconstruct(views: ViewInput[], strands: number[]): Coords {
   const n = strands.reduce((a, b) => a + b, 0);
@@ -21,7 +22,7 @@ export function reconstruct(views: ViewInput[], strands: number[]): Coords {
     const deg = ((Math.round(v.angleDeg / 90) % 4) + 4) % 4 * 90;
     const pts = new Map<number, { u: number; h: number }>();
     for (const p of v.det.points) if (p.i >= 0 && p.i < n) pts.set(p.i, { u: p.u, h: -p.v });
-    return { axis: deg % 180 === 0 ? "x" : "y", sign: deg < 180 ? 1 : -1, pts } as const;
+    return { axis: deg % 180 === 0 ? "y" : "x", sign: deg === 0 || deg === 270 ? 1 : -1, pts } as const;
   });
 
   // 1. Align scale/offset of h (and scale of u) to a common frame, starting from the best-populated view.
