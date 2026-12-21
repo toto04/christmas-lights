@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test";
+import type { ServerState } from "@xmas/engine";
+import type { Controller } from "./controller.ts";
+import { createHaBridge, discoveryMessages, haTopics, handleCommand, stateMessages, type HaMqttClient } from "./ha.ts";
+
+const scenes = [
+  { id: "rainbow", name: "Rainbow" },
+  { id: "fire", name: "Fire" },
+];
+
+function fakeController(state?: Partial<ServerState>) {
+  const calls: string[] = [];
+  let listener: ((s: ServerState) => void) | null = null;
+  const s: ServerState = {
+    mode: "show", streaming: true, sceneId: "rainbow", params: {},
+    output: { brightness: 0.6, exposure: 1, toneMap: "reinhard", whiteBalance: [1, 1, 1], maxCurrentA: 15, mAPerChannel: 20, dither: true },
+    wled: { reachable: true, on: true }, ...state,
+  };
+  const ctrl: Controller = {
+    getState: () => s,
+    listScenes: () => scenes,
+    setScene: (id) => calls.push(`scene:${id}`),
+    setStreaming: (on) => calls.push(`streaming:${on}`),
+    setOutput: (o) => calls.push(`output:${JSON.stringify(o)}`),
+    onState: (cb) => { listener = cb; return () => { listener = null; }; },
+  };
+  return { ctrl, calls, emit: (st: ServerState) => listener?.(st), hasListener: () => listener !== null };
+}
+
+function fakeClient() {
+  const handlers: Record<string, ((...a: any[]) => void)[]> = {};
+  const published: { topic: string; payload: string; retain?: boolean }[] = [];
+  const subscribed: string[] = [];
+  let ended = false;
+  const client: HaMqttClient = {
+    on: (ev, cb) => { (handlers[ev] ??= []).push(cb); return client; },
+    subscribe: (t) => { subscribed.push(...(Array.isArray(t) ? t : [t])); },
+    publish: (topic, payload, opts) => { published.push({ topic, payload, retain: opts?.retain }); },
+    end: () => { ended = true; },
+  };
+  return {
+    client, published, subscribed,
+    isEnded: () => ended,
+    emit: (ev: string, ...args: any[]) => handlers[ev]?.forEach((cb) => cb(...args)),
+  };
+}
+
+test("discovery: three retained configs with the right component, topics and options", () => {
+  const t = haTopics();
+  const msgs = discoveryMessages("homeassistant", scenes, t);
+  const byTopic = Object.fromEntries(msgs.map((m) => [m.topic, JSON.parse(m.payload)]));
+  expect(Object.keys(byTopic).sort()).toEqual([
+    "homeassistant/number/xmas_tree_3d/brightness/config",
+    "homeassistant/select/xmas_tree_3d/scene/config",
+    "homeassistant/switch/xmas_tree_3d/show/config",
+  ]);
+  const scene = byTopic["homeassistant/select/xmas_tree_3d/scene/config"];
+  expect(scene.options).toEqual(["Rainbow", "Fire"]);
+  expect(scene.command_topic).toBe(t.sceneSet);
+  expect(scene.state_topic).toBe(t.sceneState);
+  expect(scene.availability_topic).toBe(t.availability);
+  expect(scene.device.identifiers).toEqual(["xmas_tree_3d"]);
+  expect(scene.device.name).toBe("Xmas Tree 3D");
+  const show = byTopic["homeassistant/switch/xmas_tree_3d/show/config"];
+  expect(show.name).toBe("3D show");
+  expect(show.payload_on).toBe("ON");
+  expect(show.command_topic).toBe(t.showSet);
+  const bri = byTopic["homeassistant/number/xmas_tree_3d/brightness/config"];
+  expect([bri.min, bri.max, bri.unit_of_measurement]).toEqual([0, 100, "%"]);
+  expect(bri.command_topic).toBe(t.brightnessSet);
+});
+
+test("state messages map scene id to name, streaming to ON/OFF, brightness to 0..100", () => {
+  const { ctrl } = fakeController({ streaming: false, sceneId: "fire" });
+  const msgs = stateMessages(ctrl.getState(), scenes);
+  const get = (topic: string) => msgs.find((m) => m.topic === topic)?.payload;
+  expect(get(haTopics().showState)).toBe("OFF");
+  expect(get(haTopics().sceneState)).toBe("Fire");
+  expect(get(haTopics().brightnessState)).toBe("60");
+});
+
+test("state message for unknown scene id is omitted", () => {
+  const msgs = stateMessages(fakeController({ sceneId: "nope" }).ctrl.getState(), scenes);
+  expect(msgs.some((m) => m.topic === haTopics().sceneState)).toBe(false);
+});
+
+test("commands call the controller", () => {
+  const { ctrl, calls } = fakeController();
+  const t = haTopics();
+  expect(handleCommand(ctrl, scenes, t.sceneSet, "Fire")).toBe(true);
+  expect(handleCommand(ctrl, scenes, t.showSet, "OFF")).toBe(true);
+  expect(handleCommand(ctrl, scenes, t.showSet, "on")).toBe(true);
+  expect(handleCommand(ctrl, scenes, t.brightnessSet, "35")).toBe(true);
+  expect(handleCommand(ctrl, scenes, t.brightnessSet, "250")).toBe(true);
+  expect(calls).toEqual([
+    "scene:fire",
+    "streaming:false",
+    "streaming:true",
+    `output:${JSON.stringify({ brightness: 0.35 })}`,
+    `output:${JSON.stringify({ brightness: 1 })}`,
+  ]);
+});
+
+test("invalid or foreign commands are rejected without touching the controller", () => {
+  const { ctrl, calls } = fakeController();
+  const t = haTopics();
+  expect(handleCommand(ctrl, scenes, t.sceneSet, "Unknown")).toBe(false);
+  expect(handleCommand(ctrl, scenes, t.showSet, "MAYBE")).toBe(false);
+  expect(handleCommand(ctrl, scenes, t.brightnessSet, "bright")).toBe(false);
+  expect(handleCommand(ctrl, scenes, "other/topic", "ON")).toBe(false);
+  expect(calls).toEqual([]);
+});
+
+test("bridge: on connect publishes availability, discovery, state and subscribes to commands", () => {
+  const { ctrl } = fakeController();
+  const fc = fakeClient();
+  createHaBridge(ctrl, fc.client);
+  fc.emit("connect");
+  const t = haTopics();
+  expect(fc.published[0]).toEqual({ topic: t.availability, payload: "online", retain: true });
+  expect(fc.published.filter((p) => p.topic.startsWith("homeassistant/")).length).toBe(3);
+  expect(fc.published.every((p) => p.retain === true)).toBe(true);
+  expect(fc.published.find((p) => p.topic === t.sceneState)?.payload).toBe("Rainbow");
+  expect(fc.subscribed).toEqual([t.sceneSet, t.showSet, t.brightnessSet]);
+});
+
+test("bridge: incoming MQTT messages are routed to the controller; bad ones don't throw", () => {
+  const { ctrl, calls } = fakeController();
+  const fc = fakeClient();
+  createHaBridge(ctrl, fc.client);
+  const enc = (s: string) => new TextEncoder().encode(s);
+  fc.emit("message", haTopics().sceneSet, enc("Fire"));
+  fc.emit("message", haTopics().showSet, enc("OFF"));
+  fc.emit("message", haTopics().sceneSet, enc("Nope"));
+  expect(calls).toEqual(["scene:fire", "streaming:false"]);
+});
+
+test("bridge: state changes are republished; stop unsubscribes and sends offline", () => {
+  const { ctrl, emit, hasListener } = fakeController();
+  const fc = fakeClient();
+  const bridge = createHaBridge(ctrl, fc.client);
+  const before = fc.published.length;
+  expect(hasListener()).toBe(true);
+  emit(fakeController({ streaming: false }).ctrl.getState());
+  expect(fc.published.slice(before).find((p) => p.topic === haTopics().showState)?.payload).toBe("OFF");
+  bridge.stop();
+  expect(hasListener()).toBe(false);
+  expect(fc.published.at(-1)).toEqual({ topic: haTopics().availability, payload: "offline", retain: true });
+  expect(fc.isEnded()).toBe(true);
+});
+
+test("bridge: client errors are logged, not thrown", () => {
+  const { ctrl } = fakeController();
+  const fc = fakeClient();
+  createHaBridge(ctrl, fc.client);
+  const orig = console.error;
+  const logged: unknown[] = [];
+  console.error = (...a: unknown[]) => { logged.push(a); };
+  try {
+    expect(() => fc.emit("error", new Error("ECONNREFUSED"))).not.toThrow();
+  } finally {
+    console.error = orig;
+  }
+  expect(logged.length).toBe(1);
+});
