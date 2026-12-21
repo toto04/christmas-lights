@@ -10,7 +10,8 @@ export function startWledPoll(host: string, onChange: (s: WledStatus) => void, i
       const j = (await r.json()) as { on?: boolean };
       next = { reachable: true, on: typeof j.on === "boolean" ? j.on : null };
     } catch {
-      next = { reachable: false, on: null };
+      // Keep the last known on/off: one lost poll must not restart the stream (DDP lights up a WLED that is off).
+      next = { reachable: false, on: cur.on };
     }
     if (next.reachable !== cur.reachable || next.on !== cur.on) {
       cur = next;

@@ -10,6 +10,11 @@ export interface ProceduralDef {
   name: string;
   description?: string;
   params: ParamSpec[];
+  /**
+   * How fast the `t` given to color() runs. It is integrated over time, so moving a speed slider changes
+   * the speed only; `speed * t` in color() would jump by hours' worth of phase on a long-running server.
+   */
+  rate(p: Resolved): number;
   /** Write the linear RGB of one LED at (x, y, z) into out[o], out[o+1], out[o+2]. */
   color(x: number, y: number, z: number, t: number, p: Resolved, out: Float32Array, o: number): void;
 }
@@ -45,8 +50,8 @@ export function defineProcedural(def: ProceduralDef): SceneDef {
       let p = resolve({});
       return {
         step(dt, raw) {
-          t += dt;
           p = resolve(raw);
+          t += dt * def.rate(p);
         },
         sample(out) {
           for (let i = 0; i < ctx.count; i++) {

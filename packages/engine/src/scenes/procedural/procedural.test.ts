@@ -41,4 +41,15 @@ describe("procedural scenes", () => {
     };
     expect(sample(3)).not.toEqual(sample(7));
   });
+
+  test("changing the speed after hours of running does not jump", () => {
+    const inputs = { gravity: [0, 0, -1] as [number, number, number], mic: 0, taps: [] };
+    const scene = proceduralScenes.find((s) => s.id === "rainbow-sweep")!.create(ctx);
+    const before = new Float32Array(3 * ctx.count), after = new Float32Array(3 * ctx.count);
+    scene.step(7200, { speed: 0.25 }, inputs);
+    scene.sample(before);
+    scene.step(1 / 60, { speed: 0.3 }, inputs);
+    scene.sample(after);
+    expect(Math.max(...after.map((v, i) => Math.abs(v - before[i]!)))).toBeLessThan(0.1);
+  });
 });

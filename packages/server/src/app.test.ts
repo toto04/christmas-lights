@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import type { Coords } from "@xmas/engine";
 import { createApp } from "./app.ts";
+import { startWledPoll } from "./wled.ts";
 
 // Fake engine so this test is independent of the real Engine / calibration stubs.
 const N = 4;
@@ -34,4 +35,43 @@ test("websocket hello", async () => {
   expect(msg.type).toBe("hello");
   expect(msg.scenes[0].create).toBeUndefined();
   ws.close();
+});
+
+const mode = async () => (await (await fetch(`http://localhost:${app.port}/api/state`)).json()).mode;
+
+test("calibration ends when the client driving it disconnects", async () => {
+  const [phone, other] = [0, 1].map(() => new WebSocket(`ws://localhost:${app.port}/ws`));
+  await Promise.all([phone!, other!].map((w) => new Promise((r) => (w.onopen = r))));
+  phone!.send(JSON.stringify({ type: "cal.start", level: 50 }));
+  await Bun.sleep(50);
+  other!.close();
+  await Bun.sleep(50);
+  expect(await mode()).toBe("calibration");
+  phone!.close();
+  await Bun.sleep(50);
+  expect(await mode()).toBe("show");
+});
+
+test("unknown scene id is a 400", async () => {
+  const r = await fetch(`http://localhost:${app.port}/api/scene`, { method: "POST", body: JSON.stringify({ id: "nope" }) });
+  expect(r.status).toBe(400);
+});
+
+test("no frames are sent while WLED is off, even if a poll is lost", async () => {
+  let sent = 0;
+  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", ddp: { send: () => { sent++; } } });
+  const wled = Bun.serve({ port: 0, fetch: () => Response.json({ on: false }) });
+  const poll = startWledPoll(`localhost:${wled.port}`, a.setWled, 30);
+  try {
+    await Bun.sleep(100);
+    await wled.stop(true);
+    await Bun.sleep(100);
+    expect(poll.status()).toEqual({ reachable: false, on: false });
+    sent = 0;
+    await Bun.sleep(100);
+    expect(sent).toBe(0);
+  } finally {
+    poll.stop();
+    a.stop();
+  }
 });

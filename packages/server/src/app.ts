@@ -28,6 +28,7 @@ export function createApp(opts: AppOpts) {
   let wled: WledStatus = { reachable: false, on: null };
   let calLevel = 128;
   let calMask: Uint8Array | null = null;
+  let calClient: unknown = null; // socket driving the calibration
   const listeners = new Set<(s: ServerState) => void>();
   const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
 
@@ -45,10 +46,18 @@ export function createApp(opts: AppOpts) {
       },
       message(ws, raw) {
         try {
-          handleMsg(JSON.parse(String(raw)) as ClientMsg);
+          const m = JSON.parse(String(raw)) as ClientMsg;
+          handleMsg(m);
+          if (m.type.startsWith("cal.")) calClient = ws;
         } catch (e) {
           ws.send(JSON.stringify({ type: "error", message: String(e instanceof Error ? e.message : e) } satisfies ServerMsg));
         }
+      },
+      close(ws) {
+        // Don't leave the tree stuck in calibration when the phone goes away. A reconnecting client's next cal.show re-enters it.
+        if (ws !== calClient) return;
+        calClient = null;
+        if (mode === "calibration") handleMsg({ type: "cal.stop" });
       },
     },
   });
@@ -61,7 +70,7 @@ export function createApp(opts: AppOpts) {
   };
 
   function wledOff() {
-    return wled.reachable && wled.on === false;
+    return wled.on === false; // last known value, also while WLED is unreachable
   }
   function output(frame: Uint8Array) {
     if (ddp && streaming && !wledOff()) ddp.send(frame);
@@ -71,7 +80,10 @@ export function createApp(opts: AppOpts) {
     const n = coords.led_count;
     let mask: Uint8Array;
     switch (m.type) {
-      case "setScene": engine.setScene(m.id); break;
+      case "setScene":
+        if (!engine.scenes.some((s) => s.id === m.id)) throw new Error(`no such scene ${m.id}`);
+        engine.setScene(m.id);
+        break;
       case "setParams": engine.setParams(m.params); break;
       case "setStreaming": streaming = m.on; break;
       case "setOutput": engine.setOutput(m.output); break;

@@ -56,6 +56,8 @@ export class Preview {
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
+    // Portrait phones: widen the vertical fov so the full width of the tree still fits.
+    this.camera.fov = Math.max(45, (2 * Math.atan(0.3 / this.camera.aspect) * 180) / Math.PI);
     this.camera.updateProjectionMatrix();
     this.material.uniforms.size.value = 5 * this.renderer.getPixelRatio();
   }

@@ -28,7 +28,7 @@ export class Engine {
   private stage: OutputStage;
   private simDt: number;
   private def!: SceneDef;
-  private scene!: Scene;
+  private scene?: Scene; // undefined if create() threw
   private target: ParamValues = {};
   private current: ParamValues = {};
   private inputs: Inputs = { gravity: [0, 0, -1], mic: 0, taps: [] };
@@ -62,14 +62,19 @@ export class Engine {
 
   private build() {
     const c = this.coords;
-    this.scene = this.def.create({
-      positions: coordsToPositions(c),
-      count: c.leds.length,
-      bounds: coordsBounds(c),
-      strands: c.strands,
-    });
+    this.scene = undefined;
     this.failed = false;
     this.acc = 0;
+    try {
+      this.scene = this.def.create({
+        positions: coordsToPositions(c),
+        count: c.leds.length,
+        bounds: coordsBounds(c),
+        strands: c.strands,
+      });
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   setScene(id: string, params?: ParamValues): void {
@@ -133,7 +138,7 @@ export class Engine {
       this.smooth(this.simDt);
       if (!this.failed) {
         try {
-          this.scene.step(this.simDt, this.current, this.inputs);
+          this.scene!.step(this.simDt, this.current, this.inputs);
         } catch (e) {
           this.fail(e);
         }
@@ -144,7 +149,7 @@ export class Engine {
     if (this.failed) this.linear.fill(0);
     else {
       try {
-        this.scene.sample(this.linear);
+        this.scene!.sample(this.linear);
       } catch (e) {
         this.fail(e);
         this.linear.fill(0);

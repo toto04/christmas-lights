@@ -82,3 +82,13 @@ test("engine stepping and smoothing", () => {
   const m = e.renderMask(new Uint8Array(10).fill(1), 255);
   expect(m[0]).toBe(255);
 });
+
+test("a scene whose create() throws gives black, and the engine can move on", () => {
+  const bad: SceneDef = { id: "bad", name: "Bad", params: [], create() { throw new Error("x"); } };
+  const ok: SceneDef = { id: "ok", name: "Ok", params: [], create: () => ({ step() {}, sample: (o) => o.fill(0.5) }) };
+  const e = new Engine({ coords: sampleTree([10]), scenes: [ok, bad], initialScene: "bad" });
+  expect(e.state.sceneId).toBe("bad");
+  expect(e.tick(0.1).every((v) => v === 0)).toBe(true);
+  e.setScene("ok");
+  expect(e.tick(0.1).some((v) => v > 0)).toBe(true);
+});
