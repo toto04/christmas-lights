@@ -1,0 +1,29 @@
+# christmas-lights
+
+Volumetric (3D-mapped) Christmas tree lights.
+
+WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a phone camera, viewed from a few angles, to recover the 3D position of every LED. A home server then runs live 3D animations, from simple procedural patterns up to real-time physics simulations such as a combustion-based fire. It streams the resulting pixel colours to the tree over the LAN. Home Assistant can switch the lights on and off and pick animations.
+
+> Status: **design phase**. This repository currently contains only design documents, written as context for the humans and coding agents who will build the project.
+
+## Goals
+
+- **Effortless mapping.** Calibration should feel like a polished one-stop flow: open a web page on the phone, walk around the tree, done. Complexity behind the scenes is welcome (this is partly a "flex" project). Friction for the user is not.
+- **Arbitrarily complex animations.** Beyond parametric patterns: live physics simulations with runtime-tweakable parameters, plus interactive input from phones (touch, tilt, microphone).
+- **Web portal** to pick and tune animations, preview them on a virtual 3D tree, and run calibration.
+- **Home Assistant** integration (on/off and brightness at minimum, animation selection as a bonus).
+- **No Blender dependency.** Baked/offline animations may exist, but the core is live, code-defined scenes.
+
+## Documentation map
+
+| Doc | What it covers |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Start here if you are an agent: context, principles, decisions, conventions |
+| [docs/architecture.md](docs/architecture.md) | System components, what runs where, protocols, Home Assistant |
+| [docs/calibration.md](docs/calibration.md) | 3D LED mapping: capture, encoding, reconstruction, cleanup |
+| [docs/scenes-and-rendering.md](docs/scenes-and-rendering.md) | The scene model ("simulate a volume, sample at LEDs"), scene API, colour pipeline |
+| [docs/fire-simulation.md](docs/fire-simulation.md) | Flagship scene: physically-inspired fire (fluid + combustion + emission) |
+| [docs/animation-ideas.md](docs/animation-ideas.md) | Backlog of procedural, simulated and interactive animation ideas |
+| [docs/hardware.md](docs/hardware.md) | LEDs, ESP32, power, timing limits |
+| [docs/prior-art.md](docs/prior-art.md) | Existing projects, tools and references worth studying |
+| [docs/roadmap.md](docs/roadmap.md) | Suggested milestones and open questions |
