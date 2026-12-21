@@ -14,23 +14,29 @@ function run(phi: number) {
   const scene = fireScene.create(ctx);
   const params = { ...Object.fromEntries(fireScene.params.map((p) => [p.key, p.default])), phi };
   const out = new Float32Array(3 * ctx.count);
-  let total = 0;
+  let total = 0, lit = 0, samples = 0;
   for (let k = 0; k < 600; k++) {
     scene.step(1 / 60, params, { gravity: [0, 0, -1], mic: 0, taps: [] });
     if (k >= 450 && k % 30 === 0) {
       scene.sample(out);
       expect(out.every((v) => Number.isFinite(v) && v >= 0)).toBe(true);
-      for (let l = 0; l < ctx.count; l++) total += out[3 * l]! + out[3 * l + 1]!;
+      for (let l = 0; l < ctx.count; l++) {
+        total += out[3 * l]! + out[3 * l + 1]!;
+        samples++;
+        if (Math.max(out[3 * l]!, out[3 * l + 1]!, out[3 * l + 2]!) > 0.05) lit++;
+      }
     }
   }
-  return total;
+  return { total, lit: lit / samples };
 }
 
 describe("fire scene", () => {
   test("stays finite for 600 steps, and rich burns much sootier (brighter orange) than lean", () => {
     const lean = run(0.7), rich = run(3);
-    expect(lean).toBeGreaterThanOrEqual(0);
-    expect(rich).toBeGreaterThan(5 * lean + 1e-6);
+    expect(rich.total).toBeGreaterThan(5 * lean.total);
+    // The flame must reach the LEDs on the outside of the tree, not just burn inside it.
+    expect(rich.lit).toBeGreaterThan(0.5);
+    expect(lean.lit).toBeGreaterThan(0.02);
   }, 60000);
 
   test("declares advanced params and exposure_bias", () => {

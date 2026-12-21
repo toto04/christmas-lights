@@ -15,15 +15,16 @@ export const fireScene: SceneDef = {
   id: "fire", name: "Fire",
   description: "Combustion simulation: fuel + oxygen burn into hot gas and soot. Lean (low phi) is a short blue flame, rich (high phi) a tall sooty yellow one.",
   params: [
-    num("phi", "Fuel/air ratio (φ)", 0.5, 4, 1.5, 0.05),
-    num("inflow_speed", "Burner flow", 0, 2, 0.8, 0.05, { unit: "m/s" }),
+    num("phi", "Fuel/air ratio (φ)", 0.5, 4, 2.5, 0.05),
+    num("inflow_speed", "Burner flow", 0, 2, 1.5, 0.05, { unit: "m/s" }),
     num("wind_x", "Wind X", -3, 3, 0, 0.1, { unit: "m/s" }),
     num("wind_y", "Wind Y", -3, 3, 0, 0.1, { unit: "m/s" }),
     num("turbulence", "Turbulence", 0, 1, 0.4, 0.05),
-    num("exposure_bias", "Brightness", 0.1, 4, 1, 0.05),
+    num("exposure_bias", "Brightness", 0.1, 4, 1.5, 0.05),
     num("buoyancy", "Buoyancy", 0, 2, 0.3, 0.02, { advanced: true }),
     num("cooling", "Cooling", 0, 4, 1, 0.05, { advanced: true }),
-    num("burner_radius", "Burner radius", 0.1, 1, 0.5, 0.05, { unit: "m", advanced: true }),
+    num("burner_radius", "Burner radius", 0.1, 1, 0.8, 0.05, { unit: "m", advanced: true }),
+    num("reach", "Flame reach", 0.2, 1, 0.3, 0.05, { advanced: true }),
     num("ignition_temp", "Ignition temperature", 500, 1200, 800, 10, { unit: "K", advanced: true }),
     num("reaction_rate", "Reaction rate", 5, 200, 20, 1, { unit: "1/s", advanced: true }),
     num("heat_release", "Heat release", 600, 2400, 1800, 50, { unit: "K", advanced: true }),
@@ -46,7 +47,7 @@ export const fireScene: SceneDef = {
     const tmp: [number, number, number] = [0, 0, 0];
     const omega = new Float32Array(NX * NY * NZ);
     const N = NX * NY * NZ;
-    let bias = 1, time = 0;
+    let bias = 1, reach = 0.3, time = 0;
     const kb = Math.max(0, Math.round((min[2] - dmin[2]) / cellSize)); // burner sits at the tree's base
     const turb = new TurbulenceLattice(7);
 
@@ -58,7 +59,7 @@ export const fireScene: SceneDef = {
         const phi = p("phi"), inflow = p("inflow_speed");
         const F = fuel.data, O = oxy.data, T = temp.data, S = soot.data;
         const u = fluid.u.data, v = fluid.v.data, w = fluid.w.data;
-        bias = p("exposure_bias");
+        bias = p("exposure_bias"); reach = p("reach");
         time += dt;
         turb.advance(dt);
 
@@ -137,17 +138,23 @@ export const fireScene: SceneDef = {
         const pos = ctx.positions;
         const gain = bias;
         for (let l = 0; l < ctx.count; l++) {
-          const [gx, gy, gz] = fluid.worldToGrid(pos[3 * l]!, pos[3 * l + 1]!, pos[3 * l + 2]!);
+          // LEDs hang on the outside of the tree while the flame burns around its axis: pull the sample points
+          // inwards, otherwise nearly every LED reads the dark air around the flame.
+          const [gx, gy, gz] = fluid.worldToGrid(cx + (pos[3 * l]! - cx) * reach, cy + (pos[3 * l + 1]! - cy) * reach, pos[3 * l + 2]!);
           const s = Math.min(Math.max(soot.sample(gx, gy, gz), 0), 3);
           const t = temp.sample(gx, gy, gz);
           const om = omega.length ? sampleOmega(omega, gx, gy, gz) : 0;
           const bb: Rgb = blackbodyRgb(t);
-          const ch = Math.min(om, 40) * CHEM_GAIN;
+          const ch = Math.min(om, 40) * CHEM_GAIN / (1 + SOOT_SHADE * s); // sooty flames hide their blue reaction zone
           // Hot soot-free gas still glows faintly (CO2/H2O/CO bands, modelled as a weak greybody).
           const e = s * SOOT_GAIN + GAS_GAIN * Math.max(0, (t - 1000) / 1000);
-          out[3 * l] = gain * (e * bb[0] + ch * (0.7 * CH_STAR_RGB[0] + 0.3 * C2_SWAN_RGB[0]));
-          out[3 * l + 1] = gain * (e * bb[1] + ch * (0.7 * CH_STAR_RGB[1] + 0.3 * C2_SWAN_RGB[1]));
-          out[3 * l + 2] = gain * (e * bb[2] + ch * (0.7 * CH_STAR_RGB[2] + 0.3 * C2_SWAN_RGB[2]));
+          const r = gain * (e * bb[0] + ch * (0.7 * CH_STAR_RGB[0] + 0.3 * C2_SWAN_RGB[0]));
+          const g = gain * (e * bb[1] + ch * (0.7 * CH_STAR_RGB[1] + 0.3 * C2_SWAN_RGB[1]));
+          const b = gain * (e * bb[2] + ch * (0.7 * CH_STAR_RGB[2] + 0.3 * C2_SWAN_RGB[2]));
+          // The output stage tone-maps each channel (x / (1 + x)), which bleaches bright orange to white.
+          // Pre-shape so the result is c / (1 + max): same highlight roll-off, hue kept.
+          const m = 1 + Math.max(r, g, b);
+          out[3 * l] = r / (m - r); out[3 * l + 1] = g / (m - g); out[3 * l + 2] = b / (m - b);
         }
       },
     };
@@ -185,4 +192,4 @@ class TurbulenceLattice {
   }
 }
 
-const SOOT_GAIN = 0.4, GAS_GAIN = 0, CHEM_GAIN = 0.07;
+const SOOT_GAIN = 0.4, GAS_GAIN = 0, CHEM_GAIN = 0.07, SOOT_SHADE = 30;

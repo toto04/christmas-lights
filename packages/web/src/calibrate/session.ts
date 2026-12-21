@@ -1,11 +1,12 @@
 // WebSocket session for calibration: tracks drops and waits for cal.shown with a timeout (never hangs silently).
-import type { ClientMsg, ServerMsg } from "@xmas/engine/protocol.ts";
+import type { ClientMsg, ServerMsg, ServerState } from "@xmas/engine/protocol.ts";
 import type { Coords } from "@xmas/engine/types.ts";
 
 export class CalSession {
   private ws?: WebSocket;
   private waiters = new Set<{ frame: number; ok: () => void; fail: (e: Error) => void }>();
   coords?: Coords;
+  state?: ServerState;
   /** Set when the socket dropped after connecting; cleared by connect(). */
   dropped = false;
   onCoords?: (c: Coords) => void;
@@ -21,7 +22,8 @@ export class CalSession {
       ws.onmessage = (e) => {
         if (typeof e.data !== "string") return;
         const m = JSON.parse(e.data) as ServerMsg;
-        if (m.type === "hello") { hello = true; clearTimeout(timer); this.coords = m.coords; resolve(m.coords); }
+        if (m.type === "hello") { hello = true; clearTimeout(timer); this.coords = m.coords; this.state = m.state; resolve(m.coords); }
+        else if (m.type === "state") this.state = m.state;
         else if (m.type === "coords") { this.coords = m.coords; this.onCoords?.(m.coords); }
         else if (m.type === "cal.shown") { for (const w of [...this.waiters]) if (w.frame === m.frame) { this.waiters.delete(w); w.ok(); } }
         else if (m.type === "error") this.failAll(new Error(`Server error: ${m.message}`));
