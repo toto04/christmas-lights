@@ -1,7 +1,188 @@
 // OWNER: T05c. Flagship fire scene, see docs/fire-simulation.md.
-import type { SceneDef } from "../../types.ts";
+import type { Rgb, SceneDef } from "../../types.ts";
+import { FluidSolver } from "../../sim/fluid3d.ts";
+import { blackbodyRgb, CH_STAR_RGB, C2_SWAN_RGB } from "../../color/emission.ts";
+import { reactCells, T_AMBIENT } from "./fire-chem.ts";
+
+const NX = 24, NY = 24, NZ = 48;
+const G = 9.81;
+const BURNER_T = 1100; // K: flame-holder temperature of the burner (the pilot that ignites the mixture)
+
+const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}) =>
+  ({ key, label, type: "number" as const, min, max, step, default: def, ...extra });
 
 export const fireScene: SceneDef = {
-  id: "fire", name: "Fire", params: [],
-  create() { throw new Error("TODO(T05c)"); },
+  id: "fire", name: "Fire",
+  description: "Combustion simulation: fuel + oxygen burn into hot gas and soot. Lean (low phi) is a short blue flame, rich (high phi) a tall sooty yellow one.",
+  params: [
+    num("phi", "Fuel/air ratio (φ)", 0.5, 4, 1.5, 0.05),
+    num("inflow_speed", "Burner flow", 0, 2, 0.8, 0.05, { unit: "m/s" }),
+    num("wind_x", "Wind X", -3, 3, 0, 0.1, { unit: "m/s" }),
+    num("wind_y", "Wind Y", -3, 3, 0, 0.1, { unit: "m/s" }),
+    num("turbulence", "Turbulence", 0, 1, 0.4, 0.05),
+    num("exposure_bias", "Brightness", 0.1, 4, 1, 0.05),
+    num("buoyancy", "Buoyancy", 0, 2, 0.3, 0.02, { advanced: true }),
+    num("cooling", "Cooling", 0, 4, 1, 0.05, { advanced: true }),
+    num("burner_radius", "Burner radius", 0.1, 1, 0.5, 0.05, { unit: "m", advanced: true }),
+    num("ignition_temp", "Ignition temperature", 500, 1200, 800, 10, { unit: "K", advanced: true }),
+    num("reaction_rate", "Reaction rate", 5, 200, 20, 1, { unit: "1/s", advanced: true }),
+    num("heat_release", "Heat release", 600, 2400, 1800, 50, { unit: "K", advanced: true }),
+    num("mixing", "Air mixing", 0, 10, 4, 0.1, { unit: "1/s", advanced: true }),
+    num("soot_yield", "Soot formation", 0, 10, 1.2, 0.1, { advanced: true }),
+    num("soot_burn", "Soot oxidation", 0, 20, 8, 0.5, { advanced: true }),
+  ],
+  create(ctx) {
+    const { min, max } = ctx.bounds;
+    const pad = 0.1;
+    const ex = (max[0] - min[0]) * (1 + 2 * pad), ey = (max[1] - min[1]) * (1 + 2 * pad), ez = (max[2] - min[2]) * (1 + 2 * pad);
+    const cellSize = Math.max(ex / NX, ey / NY, ez / NZ, 1e-3);
+    const fluid = new FluidSolver({ nx: NX, ny: NY, nz: NZ, cellSize, pressureIterations: 16 });
+    const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2;
+    const dmin: [number, number, number] = [cx - NX * cellSize / 2, cy - NY * cellSize / 2, min[2] - (max[2] - min[2]) * pad];
+    fluid.setDomain(dmin, [dmin[0] + NX * cellSize, dmin[1] + NY * cellSize, dmin[2] + NZ * cellSize]);
+
+    const fuel = fluid.scalar("fuel"), oxy = fluid.scalar("oxygen"), temp = fluid.scalar("temp"), soot = fluid.scalar("soot");
+    oxy.fill(1); temp.fill(T_AMBIENT);
+    const tmp: [number, number, number] = [0, 0, 0];
+    const omega = new Float32Array(NX * NY * NZ);
+    const N = NX * NY * NZ;
+    let bias = 1, time = 0;
+    const kb = Math.max(0, Math.round((min[2] - dmin[2]) / cellSize)); // burner sits at the tree's base
+    const turb = new TurbulenceLattice(7);
+
+    const ambientCell = (n: number) => { fuel.data[n] = 0; oxy.data[n] = 1; temp.data[n] = T_AMBIENT; soot.data[n] = 0; };
+
+    return {
+      step(dt, params, inputs) {
+        const p = (k: string) => params[k] as number;
+        const phi = p("phi"), inflow = p("inflow_speed");
+        const F = fuel.data, O = oxy.data, T = temp.data, S = soot.data;
+        const u = fluid.u.data, v = fluid.v.data, w = fluid.w.data;
+        bias = p("exposure_bias");
+        time += dt;
+        turb.advance(dt);
+
+        // --- sources: burner disc at the base. Premixed fuel:oxygen = phi (in stoichiometric units).
+        const R = p("burner_radius"), r2 = R * R;
+        const flick = 1 + 0.2 * Math.sin(time * 7.3) + 0.2 * Math.sin(time * 2.9 + 1) * Math.sin(time * 11.1);
+        let n = 0;
+        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+          if (k < kb || k >= kb + 2) continue;
+          const dx = (i + 0.5 - NX / 2) * cellSize, dy = (j + 0.5 - NY / 2) * cellSize;
+          if (dx * dx + dy * dy > r2) continue;
+          // Soft edge and slow flicker of the supply keep the base from being a perfect circle.
+          const edge = Math.min(1, (R - Math.sqrt(dx * dx + dy * dy)) / (2 * cellSize));
+          F[n] = phi * edge * flick; O[n] = 1 - 0.5 * (1 - edge); T[n] = Math.max(T[n]!, BURNER_T * edge);
+          w[n] = inflow * edge * flick;
+        }
+
+        // Taps drop a fuel puff + heat at a point (fire "ignites" there).
+        for (const t of inputs.taps) {
+          const [gx, gy, gz] = fluid.worldToGrid(t[0], t[1], t[2]);
+          const ci = Math.floor(gx), cj = Math.floor(gy), ck = Math.floor(gz);
+          for (let c = -1; c <= 1; c++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+            const i = ci + a, j = cj + b, k = ck + c;
+            if (i < 1 || j < 1 || k < 1 || i >= NX - 1 || j >= NY - 1 || k >= NZ - 1) continue;
+            const m = fluid.u.idx(i, j, k);
+            F[m] = Math.max(F[m]!, 1.5); T[m] = Math.max(T[m]!, 1200);
+          }
+        }
+
+        // --- chemistry
+        reactCells(F, O, T, S, omega, dt, {
+          ignition: p("ignition_temp"), rate: p("reaction_rate"), heat: p("heat_release"),
+          cooling: p("cooling"), mixing: p("mixing"), sootYield: p("soot_yield"), sootBurn: p("soot_burn"),
+        });
+
+        // --- forces: buoyancy against "down" (phone tilt), wind, mic gust
+        const buoy = p("buoyancy") * G;
+        const [gx, gy, gz] = inputs.gravity;
+        const gust = inputs.mic * 3;
+        const wx = p("wind_x") + gust, wy = p("wind_y");
+        const kw = 1 - Math.exp(-0.8 * dt);
+        n = 0;
+        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+          const b = buoy * Math.max(0, T[n]! - T_AMBIENT) / T_AMBIENT * dt;
+          u[n] = u[n]! - b * gx + (wx - u[n]!) * kw;
+          v[n] = v[n]! - b * gy + (wy - v[n]!) * kw;
+          w[n] = w[n]! - b * gz;
+        }
+        // Turbulent gusts: smooth random forcing on the hot gas, so the flame never settles into a steady column.
+        const tk = p("turbulence") * 14 * dt;
+        n = 0;
+        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+          const hot = T[n]! - T_AMBIENT;
+          if (hot < 150) continue;
+          const a = tk * Math.min(1, hot / 900);
+          turb.sample(i / NX, j / NY, k / NZ, tmp);
+          u[n] = u[n]! + a * tmp[0]!; v[n] = v[n]! + a * tmp[1]!; w[n] = w[n]! + 0.5 * a * tmp[2]!;
+        }
+        fluid.addVorticityConfinement(p("turbulence") * 4, dt);
+        // Gentle drag keeps the hot plume from accelerating without bound.
+        const drag = Math.exp(-1.5 * dt);
+        for (let m = 0; m < N; m++) { u[m] = u[m]! * drag; v[m] = v[m]! * drag; w[m] = w[m]! * drag; }
+
+        fluid.project();
+        fluid.advectVelocity(dt);
+        fluid.project();
+        fluid.advect(fuel, dt); fluid.advect(oxy, dt); fluid.advect(temp, dt); fluid.advect(soot, dt);
+
+        // Open boundaries: the outer shell is always fresh ambient air.
+        n = 0;
+        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+          if (i === 0 || j === 0 || i === NX - 1 || j === NY - 1 || k === NZ - 1) ambientCell(n);
+        }
+      },
+      sample(out) {
+        const pos = ctx.positions;
+        const gain = bias;
+        for (let l = 0; l < ctx.count; l++) {
+          const [gx, gy, gz] = fluid.worldToGrid(pos[3 * l]!, pos[3 * l + 1]!, pos[3 * l + 2]!);
+          const s = Math.min(Math.max(soot.sample(gx, gy, gz), 0), 3);
+          const t = temp.sample(gx, gy, gz);
+          const om = omega.length ? sampleOmega(omega, gx, gy, gz) : 0;
+          const bb: Rgb = blackbodyRgb(t);
+          const ch = Math.min(om, 40) * CHEM_GAIN;
+          // Hot soot-free gas still glows faintly (CO2/H2O/CO bands, modelled as a weak greybody).
+          const e = s * SOOT_GAIN + GAS_GAIN * Math.max(0, (t - 1000) / 1000);
+          out[3 * l] = gain * (e * bb[0] + ch * (0.7 * CH_STAR_RGB[0] + 0.3 * C2_SWAN_RGB[0]));
+          out[3 * l + 1] = gain * (e * bb[1] + ch * (0.7 * CH_STAR_RGB[1] + 0.3 * C2_SWAN_RGB[1]));
+          out[3 * l + 2] = gain * (e * bb[2] + ch * (0.7 * CH_STAR_RGB[2] + 0.3 * C2_SWAN_RGB[2]));
+        }
+      },
+    };
+
+    function sampleOmega(a: Float32Array, x: number, y: number, z: number): number {
+      const i = Math.min(NX - 1, Math.max(0, Math.floor(x))), j = Math.min(NY - 1, Math.max(0, Math.floor(y))), k = Math.min(NZ - 1, Math.max(0, Math.floor(z)));
+      return a[i + NX * (j + NY * k)]!;
+    }
+  },
 };
+
+/** Coarse lattice of slowly varying random vectors (Ornstein-Uhlenbeck in time), trilinearly interpolated. */
+class TurbulenceLattice {
+  private static readonly LX = 4; private static readonly LZ = 8;
+  private readonly data = new Float32Array(TurbulenceLattice.LX ** 2 * TurbulenceLattice.LZ * 3);
+  private seed: number;
+  constructor(seed: number) { this.seed = seed; }
+  private rnd(): number { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 2147483648 - 1; }
+  advance(dt: number): void {
+    const decay = Math.exp(-dt / 0.4), kick = Math.sqrt(1 - decay * decay) * 1.7;
+    for (let m = 0; m < this.data.length; m++) this.data[m] = this.data[m]! * decay + kick * this.rnd();
+  }
+  sample(x: number, y: number, z: number, out: [number, number, number]): void {
+    const { LX, LZ } = TurbulenceLattice;
+    const fx = x * (LX - 1), fy = y * (LX - 1), fz = z * (LZ - 1);
+    const i = Math.min(LX - 2, Math.floor(fx)), j = Math.min(LX - 2, Math.floor(fy)), k = Math.min(LZ - 2, Math.floor(fz));
+    const tx = fx - i, ty = fy - j, tz = fz - k;
+    out[0] = out[1] = out[2] = 0;
+    for (let c = 0; c < 8; c++) {
+      const a = c & 1, b = (c >> 1) & 1, d = c >> 2;
+      const wgt = (a ? tx : 1 - tx) * (b ? ty : 1 - ty) * (d ? tz : 1 - tz);
+      const o = 3 * ((i + a) + LX * ((j + b) + LX * (k + d)));
+      out[0] += wgt * this.data[o]!; out[1] += wgt * this.data[o + 1]!; out[2] += wgt * this.data[o + 2]!;
+    }
+  }
+}
+
+const SOOT_GAIN = 0.4, GAS_GAIN = 0, CHEM_GAIN = 0.07;
