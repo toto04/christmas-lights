@@ -12,6 +12,17 @@ Each `Txx.md` card is self-contained work for one (cheap) coding agent. Read [do
 6. Keep it simple and readable. No over-engineering, no extra docs beyond what the card asks.
 7. Commit on your branch `task/<ID>` with message `<ID>: <title>`.
 
+## Scene rules (every scene task)
+
+- **Judge what the LEDs show, not what the simulation does.** The fire scene passed its tests while the tree was black, because the flame burned inside the cone of LEDs. The LEDs are sparse points mostly on the *outside* of the tree. Check headless at `sampleTree(DEFAULT_STRANDS)` positions, through the `Engine`/`OutputStage` (final bytes): share of LEDs lit, colour by height, change over time. Turn that into a test.
+- Use `ctx.positions` and `ctx.bounds`. The real tree is irregular and lopsided, and `sampleTree` is only a stand-in: don't assume a perfect cone.
+- Output is linear HDR RGB. The default tone map is per channel, x / (1 + x), so bright saturated colours bleach to white. Keep them below ~1, or pre-shape as at the end of `scenes/fire/index.ts`.
+- No interactivity: ignore `inputs`. The scene must be worth watching on its own for minutes: change on several time scales, no short loop.
+- Integrate speeds over time (`phase += speed * dt`, never `speed * t`), so sliders don't cause jumps. Randomness from a seeded generator. No allocation per step in hot loops.
+- Budget unless the card says otherwise: step + sample < 5 ms.
+- Default params must look good untouched. 4–6 plain params; the rest `advanced`.
+- The registry (`scenes/index.ts`) already includes your folder's array. Don't edit it.
+
 ## Running a wave
 
 Each task gets its own git worktree and branch (`task/T01`, …). When a task is done, merge it into `main`. File ownership is disjoint, so merges are clean. Run wave 1 all at once, then wave 2.
@@ -41,6 +52,13 @@ Finish with a 3-line summary: what works, what doesn't, any contract problems.
 | [T05c](T05c.md) | Fire scene (combustion + emission) | 2 | Sonnet/Opus | L |
 | [T07](T07.md) | Calibration capture page | 2 | Sonnet | M |
 | [T10](T10.md) | Integration smoke test + fixes | 2 | Opus (main session) | M |
-| [S1](S1.md) | Stretch: phone interactivity | 3 | Sonnet | M |
-| [S2](S2.md) | Stretch: calibration touch-up UI + extra scenes | 3 | Haiku | S |
+| [S1](S1.md) | Free-viewpoint calibration solver | 3a | Opus | L |
+| [S4](S4.md) | Auto show (playlist, crossfades, drifting params) | 3a | Sonnet | M |
+| [S5](S5.md) | Snowfall scene | 3a | Sonnet | M |
+| [S2](S2.md) | Live handheld capture page (needs S1) | 3b | Sonnet | M |
+| [S6](S6.md) | Thunderstorm scene | 3b | Sonnet | M |
+| [S7](S7.md) | Fireworks scene | 3b | Haiku | S |
+| [S3](S3.md) | Calibration touch-up page (needs S2) | 3c | Sonnet | S |
+| [S8](S8.md) | Liquid scene (FLIP) | 3c | Opus | L |
+| [S9](S9.md) | Reaction–diffusion scene | 3c | Sonnet | M |
 | [H1](H1.md) | Hardware checklist (you, not an agent) | – | – | – |

@@ -16,7 +16,7 @@ This replaces [roadmap.md](roadmap.md) for the 2026 sprint. It's a gimmick: get 
 | HA | WLED's native integration gives on/off/brightness. The server adds MQTT discovery: scene `select`, show `switch`, brightness `number`. The server stops streaming when WLED is off. |
 
 **Must-haves for Dec 25:** calibrated tree, a few procedural scenes, **fire**, **HA scene select**.
-**Stretch:** phone interactivity (tilt/mic/tap), preview polish, touch-up UI, GIFT CSV export, more sims.
+**Stretch (wave 3):** handheld live calibration + touch-up, a self-running auto show, and more simulated scenes. No phone interactivity (tilt/mic/tap): the owner wants a show to watch, not to play with.
 
 ## Architecture in one picture
 
@@ -53,7 +53,10 @@ wave 1 (parallel, no deps beyond the contracts)
   T06b cal reconstruct ─┤
   T08 HA bridge         │
   T09 docker + deploy ──┘
-stretch (any time after wave 2): S1 interactivity, S2 touch-up UI, S3 more scenes
+wave 3 (stretch, 3 at a time)
+  3a: S1 free-viewpoint solver, S4 auto show, S5 snowfall
+  3b: S2 live capture page (needs S1), S6 thunderstorm, S7 fireworks
+  3c: S3 touch-up (needs S2), S8 liquid, S9 living patterns
 ```
 
 Cards live in [`tasks/`](../tasks/). See [`tasks/README.md`](../tasks/README.md) for the agent workflow and suggested model per task.
