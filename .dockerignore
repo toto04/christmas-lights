@@ -1,0 +1,9 @@
+.git
+.claude
+**/node_modules
+**/dist
+data
+tasks
+docs
+*.log
+.env

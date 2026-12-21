@@ -1,0 +1,18 @@
+services:
+  xmas:
+    build: .
+    image: christmas-lights:latest
+    # Host networking: the server must reach WLED (UDP DDP 4048) and the HA MQTT broker directly on the LAN.
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data        # coords.json, state.json, coords-history/ (persists across rebuilds)
+    environment:
+      HTTP_PORT: "8080"     # port the portal listens on (behind the reverse proxy)
+      DATA_DIR: /data       # where coords.json / state.json live inside the container
+      WLED_HOST: "192.168.1.50"  # WLED controller IP (static DHCP lease) or hostname; empty = no hardware (virtual tree only)
+      FPS: "50"             # output frame rate sent to WLED (DDP)
+      STRANDS: "200,200,200,200"  # LEDs per strand, comma-separated (4 outputs x 200 = 800 LEDs)
+      MQTT_URL: "mqtt://homeassistant.local:1883"  # HA MQTT bridge; empty = bridge off
+      MQTT_USER: ""         # MQTT username (leave empty if the broker allows anonymous access)
+      MQTT_PASS: ""         # MQTT password; prefer an .env file next to this compose file over committing it
