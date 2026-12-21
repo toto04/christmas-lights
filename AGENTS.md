@@ -1,6 +1,6 @@
 # AGENTS.md: context for coding agents
 
-Read this first, then [README.md](README.md) and whichever `docs/` file matches your task.
+Read this first, then [docs/plan.md](docs/plan.md) (the **current sprint plan, which overrides the table below where they differ**), then your task card in [tasks/](tasks/).
 
 ## The project in one paragraph
 
@@ -20,15 +20,15 @@ Some are firm, some are recommendations. Treat the recommendations as the defaul
 
 | Topic | Status | Decision |
 |---|---|---|
-| LEDs | firm | WS2812B strips, ESP32 controller |
+| LEDs | firm | 800 WS2812B in 4 strands × 200, ESP32-S3 with 4 WLED outputs |
 | Where animations are computed | recommended | On the server. The ESP32 is a thin receiver. |
 | ESP32 firmware | recommended | Stock **WLED**: DDP receiver, native Home Assistant integration, fallback effects when the stream stops. A custom firmware is a possible later upgrade. |
 | Transport | recommended | **DDP** over UDP (port 4048). Always send the latest frame, with no buffering. |
 | Calibration capture | recommended | Web page in Safari on iPhone (`getUserMedia`, HTTPS required) with a closed loop to the server. Fallback: upload a native camera video. |
 | Calibration math | recommended | Binary/Manchester-coded LED IDs, so correspondences come for free. Then multi-view reconstruction (SfM / bundle adjustment). No phone IMU needed. |
 | Scene model | recommended | Simulate on a regular 3D grid (or particles/graph), then **sample at LED positions** |
-| Sim implementation | open, leaning | Rust. Preferably **WGSL compute shaders via `wgpu`**, so the same shaders run natively on the server and in the browser via WebGPU. |
-| Server stack | open, leaning | Rust (e.g. axum + tokio) to share code with the scene engine. Python/OpenCV is acceptable for calibration if it is much easier. |
+| Sim implementation | firm (2026 sprint) | TypeScript on CPU, in the shared `@xmas/engine` package. Rust/wgpu is a possible later upgrade. |
+| Server stack | firm (2026 sprint) | TypeScript: Bun server, Vite + Three.js web, Bun workspaces. Calibration math in TS, run in the browser. |
 | Coordinate convention | recommended | GIFT-like: x and y normalised to [-1, 1], z up from 0 at the base, scaled proportionally |
 
 ## Engineering principles

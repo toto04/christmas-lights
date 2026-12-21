@@ -1,6 +1,6 @@
 # Hardware notes
 
-Exact LED count, strip density and power supply are **not yet decided**. Fill them in here when chosen.
+**Chosen:** 800 LEDs as 4 strands × 200, ESP32-S3 running WLED with one output per strand. PSU: TBD (see D3 in [plan.md](plan.md)). Build checklist: [tasks/H1.md](../tasks/H1.md).
 
 ## LEDs
 

@@ -1,5 +1,7 @@
 # Roadmap (suggested)
 
+> Superseded for the 2026 Christmas sprint by [plan.md](plan.md). Kept as the long-term wishlist.
+
 Milestones are ordered so that something visibly works early, and every later piece can be developed against a **virtual tree** without hardware.
 
 ## M0: foundations

@@ -1,0 +1,44 @@
+// SHARED CONTRACT: WebSocket protocol between server (/ws) and browsers.
+// Text messages are JSON of the types below. Binary messages server→client are
+// preview frames: Uint8Array of length 3 * led_count, the exact RGB bytes sent to WLED.
+// (Bytes are linear PWM: the preview must convert linear→sRGB for display.)
+
+import type { Coords, OutputSettings, ParamValues, SceneInfo, Vec3 } from "./types.ts";
+
+export interface ServerState {
+  mode: "show" | "calibration";
+  streaming: boolean; // false = server sends nothing, WLED falls back to its own effects
+  sceneId: string;
+  params: ParamValues; // current (target) params of the active scene
+  output: OutputSettings;
+  wled: { reachable: boolean; on: boolean | null };
+}
+
+export type ServerMsg =
+  | { type: "hello"; coords: Coords; scenes: SceneInfo[]; state: ServerState }
+  | { type: "state"; state: ServerState }
+  | { type: "coords"; coords: Coords } // after a new calibration is saved
+  | { type: "cal.shown"; frame: number } // pattern `frame` is now on the tree (DDP sent)
+  | { type: "error"; message: string };
+
+export type ClientMsg =
+  | { type: "setScene"; id: string }
+  | { type: "setParams"; params: ParamValues } // partial, merged
+  | { type: "setStreaming"; on: boolean }
+  | { type: "setOutput"; output: Partial<OutputSettings> }
+  | { type: "input"; gravity?: Vec3; mic?: number; tap?: Vec3 } // stretch
+  // Calibration (see calibration/patterns.ts for the frame sequence)
+  | { type: "cal.start"; level: number } // enter calibration mode, all LEDs off; level 0..255 for lit LEDs
+  | { type: "cal.show"; frame: number } // light frame index of calSequence(led_count); server replies cal.shown
+  | { type: "cal.light"; leds: number[] } // light only these LEDs (manual touch-up, stretch)
+  | { type: "cal.stop" }; // back to show mode
+
+// HTTP API (server):
+//   GET  /api/coords        -> Coords
+//   PUT  /api/coords        <- Coords (validated, saved as data/coords.json + data/coords-history/<iso>.json, broadcast)
+//   GET  /api/coords.csv    -> GIFT CSV "x,y,z" per line
+//   GET  /api/state         -> ServerState
+//   POST /api/scene         <- { id }
+//   POST /api/streaming     <- { on }
+//   GET  /ws                -> WebSocket
+//   everything else         -> static files from packages/web/dist

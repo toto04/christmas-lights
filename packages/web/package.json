@@ -1,0 +1,6 @@
+{
+  "name": "@xmas/web", "private": true, "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build" },
+  "dependencies": { "@xmas/engine": "workspace:*", "three": "^0.170.0" },
+  "devDependencies": { "vite": "^6.0.0", "@types/three": "^0.170.0" }
+}

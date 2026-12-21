@@ -1,0 +1,5 @@
+{
+  "name": "@xmas/server", "private": true, "type": "module",
+  "scripts": { "dev": "bun --watch src/main.ts" },
+  "dependencies": { "@xmas/engine": "workspace:*", "mqtt": "^5.10.0" }
+}
