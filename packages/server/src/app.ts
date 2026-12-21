@@ -1,7 +1,6 @@
 // Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
-// NOTE: calibration/patterns.ts is not re-exported from @xmas/engine's index (contract gap), so import by path.
-import { calFrameMask, calSequence } from "../../engine/src/calibration/patterns.ts";
+import { calFrameMask, calSequence } from "@xmas/engine";
 import type { ClientMsg, Coords, Engine, ServerMsg, ServerState } from "@xmas/engine";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
