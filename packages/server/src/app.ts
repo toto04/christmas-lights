@@ -1,0 +1,196 @@
+// Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
+import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
+// NOTE: calibration/patterns.ts is not re-exported from @xmas/engine's index (contract gap), so import by path.
+import { calFrameMask, calSequence } from "../../engine/src/calibration/patterns.ts";
+import type { ClientMsg, Coords, Engine, ServerMsg, ServerState } from "@xmas/engine";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, normalize } from "node:path";
+import type { Controller } from "./controller.ts";
+import type { DdpSender } from "./ddp.ts";
+import type { WledStatus } from "./wled.ts";
+
+export interface AppOpts {
+  engine: Pick<Engine, "scenes" | "state" | "setScene" | "setParams" | "setOutput" | "setCoords" | "input" | "tick" | "renderMask">;
+  coords: Coords;
+  httpPort: number;
+  fps: number;
+  dataDir: string;
+  webDist: string;
+  ddp?: Pick<DdpSender, "send"> | null;
+  streaming?: boolean;
+  onPersist?: (s: ServerState) => void;
+}
+
+export function createApp(opts: AppOpts) {
+  const { engine, ddp } = opts;
+  let coords = opts.coords;
+  let mode: ServerState["mode"] = "show";
+  let streaming = opts.streaming ?? true;
+  let wled: WledStatus = { reachable: false, on: null };
+  let calLevel = 128;
+  let calMask: Uint8Array | null = null;
+  const listeners = new Set<(s: ServerState) => void>();
+  const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
+
+  const getState = (): ServerState => {
+    const e = engine.state;
+    return { mode, streaming, sceneId: e.sceneId, params: e.params, output: e.output, wled };
+  };
+  const server: Bun.Server<undefined> = Bun.serve<undefined>({
+    port: opts.httpPort,
+    fetch: (req, srv): Promise<Response | undefined> => handleHttp(req, srv),
+    websocket: {
+      open(ws) {
+        ws.subscribe("all");
+        ws.send(JSON.stringify({ type: "hello", coords, scenes: sceneInfos(), state: getState() } satisfies ServerMsg));
+      },
+      message(ws, raw) {
+        try {
+          handleMsg(JSON.parse(String(raw)) as ClientMsg);
+        } catch (e) {
+          ws.send(JSON.stringify({ type: "error", message: String(e instanceof Error ? e.message : e) } satisfies ServerMsg));
+        }
+      },
+    },
+  });
+  const broadcast = (m: ServerMsg) => server.publish("all", JSON.stringify(m));
+  const changed = () => {
+    const s = getState();
+    broadcast({ type: "state", state: s });
+    for (const cb of listeners) cb(s);
+    opts.onPersist?.(s);
+  };
+
+  function wledOff() {
+    return wled.reachable && wled.on === false;
+  }
+  function output(frame: Uint8Array) {
+    if (ddp && streaming && !wledOff()) ddp.send(frame);
+  }
+
+  function handleMsg(m: ClientMsg) {
+    const n = coords.led_count;
+    let mask: Uint8Array;
+    switch (m.type) {
+      case "setScene": engine.setScene(m.id); break;
+      case "setParams": engine.setParams(m.params); break;
+      case "setStreaming": streaming = m.on; break;
+      case "setOutput": engine.setOutput(m.output); break;
+      case "input": engine.input(m); return; // high rate, no state change
+      case "cal.start":
+        mode = "calibration";
+        calLevel = m.level;
+        mask = calMask = new Uint8Array(n);
+        output(engine.renderMask(mask, calLevel));
+        break;
+      case "cal.show": {
+        const seq = calSequence(n);
+        const f = seq[m.frame];
+        if (!f) throw new Error(`no such calibration frame ${m.frame}`);
+        mode = "calibration";
+        mask = calMask = calFrameMask(f, n);
+        output(engine.renderMask(mask, calLevel)); // UDP send is synchronous: packets are out when this returns
+        broadcast({ type: "cal.shown", frame: m.frame });
+        return;
+      }
+      case "cal.light":
+        mode = "calibration";
+        mask = calMask = new Uint8Array(n);
+        for (const i of m.leds) if (i >= 0 && i < n) mask[i] = 1;
+        output(engine.renderMask(mask, calLevel));
+        break;
+      case "cal.stop": mode = "show"; calMask = null; break;
+    }
+    changed();
+  }
+
+  async function handleHttp(req: Request, srv: Bun.Server<undefined>): Promise<Response | undefined> {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    try {
+      if (p === "/ws") return srv.upgrade(req) ? undefined : new Response("upgrade failed", { status: 400 });
+      if (p === "/api/state") return Response.json(getState());
+      if (p === "/api/coords" && req.method === "GET") return Response.json(coords);
+      if (p === "/api/coords.csv") return new Response(coordsToGiftCsv(coords), { headers: { "content-type": "text/csv" } });
+      if (p === "/api/coords" && req.method === "PUT") {
+        const c = parseCoords(await req.json());
+        await mkdir(join(opts.dataDir, "coords-history"), { recursive: true });
+        const text = JSON.stringify(c);
+        await writeFile(join(opts.dataDir, "coords.json"), text);
+        await writeFile(join(opts.dataDir, "coords-history", `${new Date().toISOString().replace(/:/g, "-")}.json`), text);
+        coords = c;
+        engine.setCoords(c);
+        broadcast({ type: "coords", coords: c });
+        changed();
+        return Response.json({ ok: true });
+      }
+      if (p === "/api/scene" && req.method === "POST") {
+        handleMsg({ type: "setScene", id: ((await req.json()) as { id: string }).id });
+        return Response.json(getState());
+      }
+      if (p === "/api/streaming" && req.method === "POST") {
+        handleMsg({ type: "setStreaming", on: !!((await req.json()) as { on: boolean }).on });
+        return Response.json(getState());
+      }
+      if (p.startsWith("/api/")) return new Response("not found", { status: 404 });
+    } catch (e) {
+      return Response.json({ error: String(e instanceof Error ? e.message : e) }, { status: 400 });
+    }
+    return serveStatic(p);
+  }
+
+  async function serveStatic(p: string): Promise<Response> {
+    const rel = normalize(decodeURIComponent(p)).replace(/^(\.\.[/\\])+/, "");
+    const file = Bun.file(join(opts.webDist, rel));
+    if (rel !== "/" && (await file.exists()) && !rel.includes("..")) return new Response(file);
+    const index = Bun.file(join(opts.webDist, "index.html"));
+    if (await index.exists()) return new Response(index);
+    return new Response("web UI not built (run the web build)", { status: 404 });
+  }
+
+  // ---- render loop ----
+  let last = performance.now();
+  let lastPreview = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const dt = Math.min((now - last) / 1000, 0.25);
+    last = now;
+    let frame: Uint8Array;
+    try {
+      frame = mode === "calibration" && calMask ? engine.renderMask(calMask, calLevel) : engine.tick(dt);
+    } catch (e) {
+      console.error("render error", e);
+      return;
+    }
+    output(frame);
+    if (now - lastPreview >= 40) {
+      lastPreview = now;
+      server.publish("all", frame);
+    }
+  }, 1000 / opts.fps);
+
+  const controller: Controller = {
+    getState,
+    listScenes: () => engine.scenes.map((s) => ({ id: s.id, name: s.name })),
+    setScene: (id) => handleMsg({ type: "setScene", id }),
+    setStreaming: (on) => handleMsg({ type: "setStreaming", on }),
+    setOutput: (o) => handleMsg({ type: "setOutput", output: o }),
+    onState(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+  };
+
+  return {
+    controller,
+    port: server.port,
+    setWled(s: WledStatus) {
+      wled = s;
+      changed();
+    },
+    stop() {
+      clearInterval(timer);
+      server.stop(true);
+    },
+  };
+}
