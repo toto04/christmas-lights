@@ -54,7 +54,7 @@ export class Panel {
       el("div", { className: "row" }, el("label", { textContent: "Scene" }), this.sceneSel),
       el("h2", { textContent: "Parameters" }), this.paramBox, advBtn,
       el("h2", { textContent: "Output" }), this.outBox,
-      el("p", {}, el("a", { href: "/calibrate.html", textContent: "Calibrate →" })),
+      el("p", {}, el("a", { href: "/calibrate.html", textContent: "Calibrate →" }), " · ", el("a", { href: "/touchup.html", textContent: "Touch up →" })),
     );
     this.renderOutput();
   }

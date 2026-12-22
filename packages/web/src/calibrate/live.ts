@@ -422,7 +422,7 @@ async function save(result: Coords, final: boolean) {
     session.stop();
     camera.stop();
     document.title = "Calibrate tree: saved";
-    sheet(`<h1>Saved ✓</h1><p>The new coordinates are live. <a href="/">Back to the portal</a></p>`);
+    sheet(`<h1>Saved ✓</h1><p>The new coordinates are live. <a href="/touchup.html">Touch up single LEDs</a> · <a href="/">Back to the portal</a></p>`);
   } catch (e) {
     showError(e, finish);
   }
