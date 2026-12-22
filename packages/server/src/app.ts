@@ -107,6 +107,11 @@ export function createApp(opts: AppOpts) {
         if (!engine.scenes.some((s) => s.id === m.id)) throw new Error(`no such scene ${m.id}`);
         engine.setScene(m.id);
         break;
+      case "restartScene": {
+        const s = engine.state;
+        engine.setScene(s.sceneId, s.params);
+        break;
+      }
       case "setParams": engine.setParams(m.params); break;
       case "setStreaming": streaming = m.on; break;
       case "setOutput": engine.setOutput(m.output); break;

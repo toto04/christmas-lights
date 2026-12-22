@@ -48,10 +48,13 @@ export class Panel {
 
     this.stream.onchange = () => send({ type: "setStreaming", on: this.stream.checked });
     this.sceneSel.onchange = () => send({ type: "setScene", id: this.sceneSel.value });
+    this.sceneSel.style.gridColumn = "2 / 3";
+    const restart = el("button", { textContent: "↻", title: "Restart the scene from the beginning, keeping its parameters" });
+    restart.onclick = () => send({ type: "restartScene" });
     const advBtn = el("label", {}, el("input", { type: "checkbox", onchange: (e: Event) => { this.showAdvanced = (e.target as HTMLInputElement).checked; this.renderParams(); } }), " advanced");
     this.body.append(
       el("div", { className: "row" }, el("label", { textContent: "Streaming" }), this.stream),
-      el("div", { className: "row" }, el("label", { textContent: "Scene" }), this.sceneSel),
+      el("div", { className: "row" }, el("label", { textContent: "Scene" }), this.sceneSel, restart),
       el("h2", { textContent: "Parameters" }), this.paramBox, advBtn,
       el("h2", { textContent: "Output" }), this.outBox,
       el("p", {}, el("a", { href: "/calibrate.html", textContent: "Calibrate →" }), " · ", el("a", { href: "/touchup.html", textContent: "Touch up →" })),

@@ -135,3 +135,19 @@ test("soundtrack: playhead goes out over the socket, the file is served with byt
     a.stop();
   }
 });
+
+test("restartScene recreates the active scene with its current params", async () => {
+  const calls: unknown[][] = [];
+  const e = { ...engine, get state() { return { sceneId: "a", params: { azimuth: 200 }, output: {} }; }, setScene: (...a: unknown[]) => { calls.push(a); } };
+  const a = createApp({ engine: e, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent" });
+  try {
+    const ws = new WebSocket(`ws://localhost:${a.port}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "restartScene" }));
+    await Bun.sleep(50);
+    expect(calls).toEqual([["a", { azimuth: 200 }]]);
+    ws.close();
+  } finally {
+    a.stop();
+  }
+});

@@ -23,7 +23,8 @@ export type ServerMsg =
   | { type: "error"; message: string };
 
 export type ClientMsg =
-  | { type: "setScene"; id: string }
+  | { type: "setScene"; id: string } // fresh scene with its default params
+  | { type: "restartScene" } // the active scene from the start, keeping its current params (Bad Apple: song from 0)
   | { type: "setParams"; params: ParamValues } // partial, merged
   | { type: "setStreaming"; on: boolean }
   | { type: "setOutput"; output: Partial<OutputSettings> }
