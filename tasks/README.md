@@ -55,10 +55,10 @@ Finish with a 3-line summary: what works, what doesn't, any contract problems.
 | [S1](S1.md) | Free-viewpoint calibration solver | 3a | Opus | L |
 | [S4](S4.md) | Auto show (playlist, crossfades, drifting params) | 3a | Sonnet | M |
 | [S5](S5.md) | Snowfall scene | 3a | Sonnet | M |
-| [S2](S2.md) | Live handheld capture page (needs S1) | 3b | Sonnet | M |
-| [S6](S6.md) | Thunderstorm scene | 3b | Sonnet | M |
-| [S7](S7.md) | Fireworks scene | 3b | Haiku | S |
-| [S3](S3.md) | Calibration touch-up page (needs S2) | 3c | Sonnet | S |
+| [S2](S2.md) | Live handheld capture page (needs S1) | 3b | Sonnet 5.6 | M |
+| [S6](S6.md) | Thunderstorm scene | 3b | Sonnet 5.6 | M |
+| [S7](S7.md) | Fireworks scene | 3b | Sonnet 5.6 | S |
+| [S3](S3.md) | Calibration touch-up page (needs S2) | 3c | Sonnet 5.6 | S |
 | [S8](S8.md) | Liquid scene (FLIP) | 3c | Opus | L |
-| [S9](S9.md) | Reaction–diffusion scene | 3c | Sonnet | M |
+| [S9](S9.md) | Reaction–diffusion scene | 3c | Sonnet 5.6 | M |
 | [H1](H1.md) | Hardware checklist (you, not an agent) | – | – | – |
