@@ -8,6 +8,8 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 >
 > **Deployed** on Farore in LXC 102 (`christmas`, 192.168.1.203:8080) with Bun as a systemd service, not Docker (the host is short on RAM). Update it with `./deploy/deploy.sh`; settings are in `/etc/xmas.env` in the container. WLED is at 192.168.1.250.
 
+> **Bad Apple scene:** projection-maps the video so it reads from one direction ("View from" 0° = +x, where calibration started). The video isn't in the repo: run `bun scripts/bad-apple.ts <video file or URL>` (needs ffmpeg, plus yt-dlp for a URL), then copy `data/bad-apple.xmv.gz` into the server's data dir (`/var/lib/xmas` on Farore). Until then a placeholder apple plays.
+
 ## Goals
 
 - **Effortless mapping.** Calibration should feel like a polished one-stop flow: open a web page on the phone, walk around the tree, done. Complexity behind the scenes is welcome (this is partly a "flex" project). Friction for the user is not.

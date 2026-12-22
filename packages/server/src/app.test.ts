@@ -98,3 +98,40 @@ test("no frames are sent while WLED is off, even if a poll is lost", async () =>
     a.stop();
   }
 });
+
+test("soundtrack: playhead goes out over the socket, the file is served with byte ranges", async () => {
+  const dir = "/tmp/xmas-test-data-audio";
+  await Bun.write(`${dir}/song.m4a`, new Uint8Array(1000).map((_, i) => i & 255));
+  let time = 12.5;
+  const a = createApp({ engine: { ...engine, media: () => ({ audio: "song", time, rate: 1, playing: true }) }, coords, httpPort: 0, fps: 50, dataDir: dir, webDist: "/nonexistent" });
+  try {
+    const ws = new WebSocket(`ws://localhost:${a.port}/ws`);
+    const media: any[] = [];
+    ws.onmessage = (e) => { if (typeof e.data !== "string") return; const m = JSON.parse(e.data); if (m.type === "media") media.push(m.media); };
+    await Bun.sleep(700);
+    time = 13;
+    await Bun.sleep(600);
+    expect(media[0]).toEqual({ audio: "song", time: 12.5, rate: 1, playing: true });
+    expect(media.some((m) => m.time === 13)).toBe(true);
+    ws.send(JSON.stringify({ type: "cal.start", level: 50 }));
+    await Bun.sleep(50);
+    expect(media.at(-1)).toBeNull(); // silent while calibrating
+    ws.close();
+
+    const url = `http://localhost:${a.port}/api/audio/song`;
+    const whole = await fetch(url);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get("accept-ranges")).toBe("bytes");
+    expect((await whole.bytes()).length).toBe(1000);
+    const part = await fetch(url, { headers: { range: "bytes=10-19" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 10-19/1000");
+    expect([...(await part.bytes())]).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    const tail = await fetch(url, { headers: { range: "bytes=-4" } });
+    expect([...(await tail.bytes())]).toEqual([996 & 255, 997 & 255, 998 & 255, 999 & 255]);
+    expect((await fetch(`http://localhost:${a.port}/api/audio/..%2Fsecret`)).status).toBe(404);
+    expect((await fetch(`http://localhost:${a.port}/api/audio/missing`)).status).toBe(404);
+  } finally {
+    a.stop();
+  }
+});

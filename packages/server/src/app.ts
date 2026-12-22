@@ -10,7 +10,8 @@ import type { DdpSender } from "./ddp.ts";
 import type { WledStatus } from "./wled.ts";
 
 export interface AppOpts {
-  engine: Pick<Engine, "scenes" | "state" | "setScene" | "setParams" | "setOutput" | "setCoords" | "input" | "tick" | "renderMask">;
+  engine: Pick<Engine, "scenes" | "state" | "setScene" | "setParams" | "setOutput" | "setCoords" | "input" | "tick" | "renderMask"> &
+    Partial<Pick<Engine, "media">>;
   coords: Coords;
   httpPort: number;
   fps: number;
@@ -46,6 +47,7 @@ export function createApp(opts: AppOpts) {
       open(ws) {
         ws.subscribe("all");
         ws.send(JSON.stringify({ type: "hello", coords, scenes: sceneInfos(), state: getState() } satisfies ServerMsg));
+        ws.send(JSON.stringify({ type: "media", media: media() } satisfies ServerMsg));
       },
       message(ws, raw) {
         try {
@@ -65,9 +67,18 @@ export function createApp(opts: AppOpts) {
     },
   });
   const broadcast = (m: ServerMsg) => server.publish("all", JSON.stringify(m));
+  /** The soundtrack is silent during calibration. */
+  const media = () => (mode === "show" ? engine.media?.() ?? null : null);
+  let mediaOn = false;
+  const sendMedia = () => {
+    const m = media();
+    if (m || mediaOn) broadcast({ type: "media", media: m });
+    mediaOn = !!m;
+  };
   const changed = () => {
     const s = getState();
     broadcast({ type: "state", state: s });
+    sendMedia();
     for (const cb of listeners) cb(s);
     opts.onPersist?.(s);
   };
@@ -169,11 +180,29 @@ export function createApp(opts: AppOpts) {
         handleMsg({ type: "setStreaming", on: !!((await req.json()) as { on: boolean }).on });
         return Response.json(getState());
       }
+      if (p.startsWith("/api/audio/")) return await serveAudio(req, p.slice("/api/audio/".length));
       if (p.startsWith("/api/")) return new Response("not found", { status: 404 });
     } catch (e) {
       return Response.json({ error: String(e instanceof Error ? e.message : e) }, { status: 400 });
     }
     return serveStatic(p);
+  }
+
+  /** data/<name>.m4a with byte ranges: Safari won't play media from a server that ignores them. */
+  async function serveAudio(req: Request, name: string): Promise<Response> {
+    const file = Bun.file(join(opts.dataDir, `${name}.m4a`));
+    if (!/^[a-z0-9-]+$/.test(name) || !(await file.exists())) return new Response("not found", { status: 404 });
+    const size = file.size;
+    const headers = { "content-type": "audio/mp4", "accept-ranges": "bytes", "cache-control": "max-age=3600" };
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+    if (!m || (!m[1] && !m[2])) return new Response(file, { headers });
+    let start = m[1] ? Number(m[1]) : size - Number(m[2]);
+    let end = m[1] && m[2] ? Number(m[2]) : size - 1;
+    start = Math.max(0, start); end = Math.min(size - 1, end);
+    if (start > end) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+    return new Response(file.slice(start, end + 1), {
+      status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(end - start + 1) },
+    });
   }
 
   async function serveStatic(p: string): Promise<Response> {
@@ -188,6 +217,7 @@ export function createApp(opts: AppOpts) {
   // ---- render loop ----
   let last = performance.now();
   let lastPreview = 0;
+  let lastMedia = 0;
   const timer = setInterval(() => {
     const now = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
@@ -201,6 +231,10 @@ export function createApp(opts: AppOpts) {
       return;
     }
     output(frame);
+    if (now - lastMedia >= 500) {
+      lastMedia = now;
+      sendMedia();
+    }
     if (now - lastPreview >= 40) {
       lastPreview = now;
       server.publish("all", frame);

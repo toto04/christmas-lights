@@ -1,6 +1,7 @@
 // Entry point: load coords + saved state, create Engine, start HTTP/WS + render loop + WLED poll + HA bridge.
-import { Engine, parseCoords, sampleTree, scenes } from "@xmas/engine";
+import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader } from "@xmas/engine";
 import type { Coords, OutputSettings, ParamValues, ServerState } from "@xmas/engine";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createApp } from "./app.ts";
@@ -26,6 +27,16 @@ try {
   console.error("bad coords.json, using sample tree:", e);
   coords = sampleTree(config.strands);
 }
+
+// Bad Apple: decoded only while that scene is on (~20 MB), from the file scripts/bad-apple.ts writes.
+const clipPath = join(config.dataDir, "bad-apple.xmv.gz");
+setClipLoader(() => {
+  if (!existsSync(clipPath)) return null;
+  const clip = parseClip(Bun.gunzipSync(readFileSync(clipPath)));
+  // the song, if the converter found one; browsers play it from /api/audio/bad-apple in step with the scene
+  if (existsSync(join(config.dataDir, "bad-apple.m4a"))) clip.audio = "bad-apple";
+  return clip;
+});
 
 const statePath = join(config.dataDir, "state.json");
 const saved = ((await readJson(statePath).catch(() => null)) ?? {}) as SavedState;

@@ -63,11 +63,24 @@ export interface SceneContext {
   strands: number[];
 }
 
+/** A soundtrack the browser plays in step with the scene. */
+export interface SceneMedia {
+  /** Name of the audio file in the server's data dir (data/<audio>.m4a), served at /api/audio/<audio>. */
+  audio: string;
+  /** Playhead in seconds, and how fast it advances per real second. */
+  time: number;
+  rate: number;
+  /** false in gaps (e.g. the pause before a loop): the browser pauses. */
+  playing: boolean;
+}
+
 export interface Scene {
   /** Advance by a fixed dt (seconds). Numeric params arrive already smoothed. */
   step(dt: number, params: ParamValues, inputs: Inputs): void;
   /** Write linear RGB (may be HDR) for every LED into out (interleaved rgb, length 3 * count). */
   sample(out: Float32Array): void;
+  /** Optional soundtrack and where it is now. */
+  media?(): SceneMedia | null;
   dispose?(): void;
 }
 

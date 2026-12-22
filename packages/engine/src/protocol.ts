@@ -3,7 +3,7 @@
 // preview frames: Uint8Array of length 3 * led_count, the exact RGB bytes sent to WLED.
 // (Bytes are linear PWM: the preview must convert linear→sRGB for display.)
 
-import type { Coords, OutputSettings, ParamValues, SceneInfo, Vec3 } from "./types.ts";
+import type { Coords, OutputSettings, ParamValues, SceneInfo, SceneMedia, Vec3 } from "./types.ts";
 
 export interface ServerState {
   mode: "show" | "calibration";
@@ -19,6 +19,7 @@ export type ServerMsg =
   | { type: "state"; state: ServerState }
   | { type: "coords"; coords: Coords } // after a new calibration is saved
   | { type: "cal.shown"; frame: number } // pattern `frame` is now on the tree (DDP sent)
+  | { type: "media"; media: SceneMedia | null } // soundtrack playhead: on connect, on change, then every 0.5 s while one is on
   | { type: "error"; message: string };
 
 export type ClientMsg =
@@ -42,5 +43,6 @@ export type ClientMsg =
 //   GET  /api/state         -> ServerState
 //   POST /api/scene         <- { id }
 //   POST /api/streaming     <- { on }
+//   GET  /api/audio/<name>  -> data/<name>.m4a (range requests), the soundtrack named by SceneMedia.audio
 //   GET  /ws                -> WebSocket
 //   everything else         -> static files from packages/web/dist

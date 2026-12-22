@@ -1,6 +1,7 @@
 // Scene registry. Every group is already wired in: scene tasks only fill their own folder's array.
 import type { SceneDef } from "../types.ts";
 import { makeAutoShow } from "./auto/index.ts";
+import { badAppleScenes } from "./bad-apple/index.ts";
 import { fireScene } from "./fire/index.ts";
 import { smokeScene } from "./fire/smoke.ts";
 import { fireworksScenes } from "./fireworks/index.ts";
@@ -15,5 +16,5 @@ const pool: SceneDef[] = [
   fireScene, ...snowScenes, ...stormScenes, ...fireworksScenes, ...liquidScenes, ...reactionScenes, ...proceduralScenes,
 ];
 
-/** The first scene is the default when nothing is saved: the auto show. */
-export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene];
+/** The first scene is the default when nothing is saved: the auto show. Bad Apple stays out of it: it wants a viewer in one spot, for 3½ minutes. */
+export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene, ...badAppleScenes];
