@@ -15,7 +15,7 @@ export const snowfallScene: SceneDef = {
   params: [
     num("snowfall", "Snowfall", 0.2, 2.5, 1, 0.05),
     num("wind", "Wind", 0, 2, 0.7, 0.05),
-    num("cycle_time", "Cycle time", 30, 600, 120, 5, { unit: "s" }),
+    num("cycle_time", "Cycle time", 30, 600, 80, 5, { unit: "s" }),
     num("sparkle", "Sparkle", 0, 2, 1, 0.05),
     { key: "snow_color", label: "Snow colour", type: "color", default: "#cfe4ff" },
     { key: "tree_color", label: "Bare tree colour", type: "color", default: "#0e5a58" },

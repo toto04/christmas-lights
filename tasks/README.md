@@ -19,6 +19,7 @@ Each `Txx.md` card is self-contained work for one (cheap) coding agent. Read [do
 - Output is linear HDR RGB. The default tone map is per channel, x / (1 + x), so bright saturated colours bleach to white. Keep them below ~1, or pre-shape as at the end of `scenes/fire/index.ts`.
 - No interactivity: ignore `inputs`. The scene must be worth watching on its own for minutes: change on several time scales, no short loop.
 - Integrate speeds over time (`phase += speed * dt`, never `speed * t`), so sliders don't cause jumps. Randomness from a seeded generator. No allocation per step in hot loops.
+- In the auto show a scene gets about 75 s and starts fresh each time. Any default cycle must tell its whole story in ≤ 80 s.
 - Budget unless the card says otherwise: step + sample < 5 ms.
 - Default params must look good untouched. 4–6 plain params; the rest `advanced`.
 - The registry (`scenes/index.ts`) already includes your folder's array. Don't edit it.
