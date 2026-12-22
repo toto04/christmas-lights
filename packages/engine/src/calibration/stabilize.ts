@@ -213,7 +213,7 @@ function register(blobs: Blobs, grid: Grid, width: number, height: number, from:
 /** Bilinear resampling of a frame into the reference's coordinates. */
 function warp(g: GrayImage, m: FrameMotion): GrayImage {
   const { width: w, height: h, data } = g;
-  const out = new Float32Array(w * h);
+  const out = new Uint8ClampedArray(w * h); // bytes: a phone holds 24 of these at once
   const c = Math.cos(m.angle) / m.scale, s = Math.sin(m.angle) / m.scale;
   const cx = w / 2, cy = h / 2;
   for (let y = 0; y < h; y++) {

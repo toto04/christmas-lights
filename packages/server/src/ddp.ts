@@ -1,4 +1,6 @@
 // DDP (Distributed Display Protocol) sender over UDP, port 4048.
+import { lookup } from "node:dns/promises";
+
 export const DDP_PORT = 4048;
 const HEADER = 10;
 const PX_PER_PACKET = 480; // 1440 bytes
@@ -27,16 +29,35 @@ export function encodeDdp(frame: Uint8Array, seq: number): Uint8Array[] {
 export class DdpSender {
   private sock: Bun.udp.Socket<"buffer"> | null = null;
   private seq = 0;
-  constructor(private host: string) {
+  private ip = "";
+  private timer?: ReturnType<typeof setInterval>;
+  private lastError = "";
+  constructor(host: string, private port = DDP_PORT) {
     Bun.udpSocket({}).then((s) => (this.sock = s)).catch((e) => console.error("ddp socket", e));
+    // Bun only sends to IP addresses, so resolve names here (and again now and then: DHCP may move the ESP32).
+    const name = host.replace(/:\d+$/, "");
+    const resolve = () => lookup(name, { family: 4 }).then((r) => { this.ip = r.address; }).catch((e) => this.report(e));
+    resolve();
+    this.timer = setInterval(resolve, 30_000);
+    this.timer.unref();
   }
-  /** Send a frame. Returns once the packets are handed to the OS. */
+  private report(e: unknown) {
+    const m = String(e);
+    if (m !== this.lastError) console.error("ddp:", m);
+    this.lastError = m;
+  }
+  /** Send a frame. Returns once the packets are handed to the OS. Never throws: a lost frame doesn't matter. */
   send(frame: Uint8Array): void {
-    if (!this.sock) return;
+    if (!this.sock || !this.ip) return;
     this.seq = (this.seq % 15) + 1;
-    for (const p of encodeDdp(frame, this.seq)) this.sock.send(p, DDP_PORT, this.host);
+    try {
+      for (const p of encodeDdp(frame, this.seq)) this.sock.send(p, this.port, this.ip);
+    } catch (e) {
+      this.report(e);
+    }
   }
   close(): void {
+    clearInterval(this.timer);
     this.sock?.close();
   }
 }

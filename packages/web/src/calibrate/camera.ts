@@ -75,7 +75,8 @@ export class Camera {
     if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
     const ctx = c.getContext("2d", { willReadFrequently: true })!;
     ctx.drawImage(this.video, 0, 0, cw, ch);
-    return toGray(ctx.getImageData(0, 0, cw, ch));
+    const g = toGray(ctx.getImageData(0, 0, cw, ch));
+    return { ...g, data: Uint8ClampedArray.from(g.data) }; // bytes, not floats: 24 of these are kept per spot
   }
 
   /** False once the system has taken the camera away (phone call, app switch). */
