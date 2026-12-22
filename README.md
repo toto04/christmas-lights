@@ -31,3 +31,10 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 | [docs/hardware.md](docs/hardware.md) | LEDs, ESP32, power, timing limits |
 | [docs/prior-art.md](docs/prior-art.md) | Existing projects, tools and references worth studying |
 | [docs/roadmap.md](docs/roadmap.md) | Suggested milestones and open questions |
+
+## Comment from the Human
+this is heavily vibe coded, there a lot of things in the docs written by Claude for Claude about my personal setup (there are mentions about "Farore" which is a local proxmox machine I use mainly for home-assistant).
+to make something similar you only really need an ESP32S3 with [WLED](https://install.wled.me) flashed, some addressable LEDs (I have WS2812B strands), a beafy enough power supply, and a computer to run the server (although many things could probably run directly on the ESP32).
+
+this is a personal project, not a product. It is not intended for general use, and it is not supported, at all. If you want to build something similar, you are welcome to study the code and documentation, but you will be on your own.
+
