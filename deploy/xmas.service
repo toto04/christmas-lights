@@ -1,0 +1,14 @@
+[Unit]
+Description=Christmas lights server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/xmas
+EnvironmentFile=/etc/xmas.env
+ExecStart=/usr/local/bin/bun packages/server/src/main.ts
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

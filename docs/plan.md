@@ -68,6 +68,6 @@ Cards live in [`tasks/`](../tasks/). See [`tasks/README.md`](../tasks/README.md)
 | D1 | Is a Mosquitto broker running on HA? | Before running T08 | Assume yes (Mosquitto add-on). If not, use the REST fallback in `docs/home-assistant.md`. |
 | D2 | S3 GPIO pins for the 4 outputs | H1 | GPIO 4, 5, 6, 7 on an S3-DevKitC-1 (avoid 0/3/45/46 strapping, 19/20 USB, 35–37 PSRAM) |
 | D3 | PSU size → `maxCurrentA` (WLED limiter + output stage) | H1 | 5 V 20 A+ PSU, cap at ~80% of its rating. Inject power at both ends of each strand. |
-| D4 | How Farore runs the container (Docker in an LXC vs a VM) | T09/T10 | Debian LXC with Docker, host networking |
+| D4 | How Farore runs the server | T09/T10 | **Done:** Debian LXC 102 at 192.168.1.203, Bun + systemd without Docker (`deploy/deploy.sh`) |
 | D5 | Fire grid size / sim rate | Tuning on Dec 23 | Drop to 30 Hz sim, or a 20×20×40 grid, if Farore's CPU struggles |
 | D6 | Reverse proxy hostname + WebSocket toggle | Deploy | e.g. `tree.<your-domain>` → `farore-lxc:8080`, websockets on |

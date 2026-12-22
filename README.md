@@ -5,6 +5,8 @@ Volumetric (3D-mapped) Christmas tree lights.
 WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a phone camera, viewed from a few angles, to recover the 3D position of every LED. A home server then runs live 3D animations, from simple procedural patterns up to real-time physics simulations such as a combustion-based fire. It streams the resulting pixel colours to the tree over the LAN. Home Assistant can switch the lights on and off and pick animations.
 
 > Status: **Christmas 2026 sprint.** See [docs/plan.md](docs/plan.md) and [tasks/](tasks/). Dev: `bun install && bun run dev` (no hardware needed: the virtual tree is used when `WLED_HOST` is unset).
+>
+> **Deployed** on Farore in LXC 102 (`christmas`, 192.168.1.203:8080) with Bun as a systemd service, not Docker (the host is short on RAM). Update it with `./deploy/deploy.sh`; settings are in `/etc/xmas.env` in the container. WLED is at 192.168.1.250.
 
 ## Goals
 

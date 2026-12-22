@@ -1,11 +1,12 @@
 // OWNER: T05c. Flagship fire scene, see docs/fire-simulation.md.
-import type { Rgb, SceneDef } from "../../types.ts";
+import type { Inputs, ParamValues, Rgb, SceneDef, Vec3 } from "../../types.ts";
 import { FluidSolver } from "../../sim/fluid3d.ts";
 import { blackbodyRgb, CH_STAR_RGB, C2_SWAN_RGB } from "../../color/emission.ts";
 import { reactCells, T_AMBIENT } from "./fire-chem.ts";
 
 const NX = 24, NY = 24, NZ = 48;
 const G = 9.81;
+const SPLIT_BELOW = 1 / 45; // s: calls shorter than this run half a step each
 const BURNER_T = 1100; // K: flame-holder temperature of the burner (the pilot that ignites the mixture)
 
 const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}) =>
@@ -37,7 +38,7 @@ export const fireScene: SceneDef = {
     const pad = 0.1;
     const ex = (max[0] - min[0]) * (1 + 2 * pad), ey = (max[1] - min[1]) * (1 + 2 * pad), ez = (max[2] - min[2]) * (1 + 2 * pad);
     const cellSize = Math.max(ex / NX, ey / NY, ez / NZ, 1e-3);
-    const fluid = new FluidSolver({ nx: NX, ny: NY, nz: NZ, cellSize, pressureIterations: 16 });
+    const fluid = new FluidSolver({ nx: NX, ny: NY, nz: NZ, cellSize, pressureIterations: 6 });
     const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2;
     const dmin: [number, number, number] = [cx - NX * cellSize / 2, cy - NY * cellSize / 2, min[2] - (max[2] - min[2]) * pad];
     fluid.setDomain(dmin, [dmin[0] + NX * cellSize, dmin[1] + NY * cellSize, dmin[2] + NZ * cellSize]);
@@ -53,86 +54,109 @@ export const fireScene: SceneDef = {
 
     const ambientCell = (n: number) => { fuel.data[n] = 0; oxy.data[n] = 1; temp.data[n] = T_AMBIENT; soot.data[n] = 0; };
 
+    // The flame is simulated at 30 Hz: each step is split in two halves run on consecutive 60 Hz calls, so that the
+    // cost per frame stays even (Farore's CPU needs ~20 ms for a whole step). Longer calls (the auto show's crossfade) run both.
+    let half = 0; // dt of the step whose second half is still to run, 0 = none
+    let taps: Vec3[] = [];
+
+    /** First half: sources, chemistry, forces, pressure. */
+    const forces = (dt: number, params: ParamValues, inputs: Inputs) => {
+      const p = (k: string) => params[k] as number;
+      const phi = p("phi"), inflow = p("inflow_speed");
+      const F = fuel.data, O = oxy.data, T = temp.data, S = soot.data;
+      const u = fluid.u.data, v = fluid.v.data, w = fluid.w.data;
+      bias = p("exposure_bias"); reach = p("reach");
+      time += dt;
+      turb.advance(dt);
+
+      // --- sources: burner disc at the base. Premixed fuel:oxygen = phi (in stoichiometric units).
+      const R = p("burner_radius"), r2 = R * R;
+      const flick = 1 + 0.2 * Math.sin(time * 7.3) + 0.2 * Math.sin(time * 2.9 + 1) * Math.sin(time * 11.1);
+      let n = 0;
+      for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+        if (k < kb || k >= kb + 2) continue;
+        const dx = (i + 0.5 - NX / 2) * cellSize, dy = (j + 0.5 - NY / 2) * cellSize;
+        if (dx * dx + dy * dy > r2) continue;
+        // Soft edge and slow flicker of the supply keep the base from being a perfect circle.
+        const edge = Math.min(1, (R - Math.sqrt(dx * dx + dy * dy)) / (2 * cellSize));
+        F[n] = phi * edge * flick; O[n] = 1 - 0.5 * (1 - edge); T[n] = Math.max(T[n]!, BURNER_T * edge);
+        w[n] = inflow * edge * flick;
+      }
+
+      // Taps drop a fuel puff + heat at a point (fire "ignites" there).
+      for (const t of taps) {
+        const [gx, gy, gz] = fluid.worldToGrid(t[0], t[1], t[2]);
+        const ci = Math.floor(gx), cj = Math.floor(gy), ck = Math.floor(gz);
+        for (let c = -1; c <= 1; c++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+          const i = ci + a, j = cj + b, k = ck + c;
+          if (i < 1 || j < 1 || k < 1 || i >= NX - 1 || j >= NY - 1 || k >= NZ - 1) continue;
+          const m = fluid.u.idx(i, j, k);
+          F[m] = Math.max(F[m]!, 1.5); T[m] = Math.max(T[m]!, 1200);
+        }
+      }
+
+      taps = [];
+
+      // --- chemistry
+      reactCells(F, O, T, S, omega, dt, {
+        ignition: p("ignition_temp"), rate: p("reaction_rate"), heat: p("heat_release"),
+        cooling: p("cooling"), mixing: p("mixing"), sootYield: p("soot_yield"), sootBurn: p("soot_burn"),
+      });
+
+      // --- forces: buoyancy against "down" (phone tilt), wind, mic gust
+      const buoy = p("buoyancy") * G;
+      const [gx, gy, gz] = inputs.gravity;
+      const gust = inputs.mic * 3;
+      const wx = p("wind_x") + gust, wy = p("wind_y");
+      const kw = 1 - Math.exp(-0.8 * dt);
+      n = 0;
+      for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+        const b = buoy * Math.max(0, T[n]! - T_AMBIENT) / T_AMBIENT * dt;
+        u[n] = u[n]! - b * gx + (wx - u[n]!) * kw;
+        v[n] = v[n]! - b * gy + (wy - v[n]!) * kw;
+        w[n] = w[n]! - b * gz;
+      }
+      // Turbulent gusts: smooth random forcing on the hot gas, so the flame never settles into a steady column.
+      const tk = p("turbulence") * 14 * dt;
+      n = 0;
+      for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+        const hot = T[n]! - T_AMBIENT;
+        if (hot < 150) continue;
+        const a = tk * Math.min(1, hot / 900);
+        turb.sample(i / NX, j / NY, k / NZ, tmp);
+        u[n] = u[n]! + a * tmp[0]!; v[n] = v[n]! + a * tmp[1]!; w[n] = w[n]! + 0.5 * a * tmp[2]!;
+      }
+      fluid.addVorticityConfinement(p("turbulence") * 4, dt);
+      // Gentle drag keeps the hot plume from accelerating without bound.
+      const drag = Math.exp(-1.5 * dt);
+      for (let m = 0; m < N; m++) { u[m] = u[m]! * drag; v[m] = v[m]! * drag; w[m] = w[m]! * drag; }
+
+      fluid.project();
+    };
+
+    /** Second half: transport. */
+    const transport = (dt: number) => {
+      fluid.advectVelocity(dt);
+      fluid.project();
+      fluid.advect(dt, fuel, oxy, temp, soot);
+
+      // Open boundaries: the outer shell is always fresh ambient air.
+      let n = 0;
+      for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+        if (i === 0 || j === 0 || i === NX - 1 || j === NY - 1 || k === NZ - 1) ambientCell(n);
+      }
+    };
+
     return {
       step(dt, params, inputs) {
-        const p = (k: string) => params[k] as number;
-        const phi = p("phi"), inflow = p("inflow_speed");
-        const F = fuel.data, O = oxy.data, T = temp.data, S = soot.data;
-        const u = fluid.u.data, v = fluid.v.data, w = fluid.w.data;
-        bias = p("exposure_bias"); reach = p("reach");
-        time += dt;
-        turb.advance(dt);
-
-        // --- sources: burner disc at the base. Premixed fuel:oxygen = phi (in stoichiometric units).
-        const R = p("burner_radius"), r2 = R * R;
-        const flick = 1 + 0.2 * Math.sin(time * 7.3) + 0.2 * Math.sin(time * 2.9 + 1) * Math.sin(time * 11.1);
-        let n = 0;
-        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
-          if (k < kb || k >= kb + 2) continue;
-          const dx = (i + 0.5 - NX / 2) * cellSize, dy = (j + 0.5 - NY / 2) * cellSize;
-          if (dx * dx + dy * dy > r2) continue;
-          // Soft edge and slow flicker of the supply keep the base from being a perfect circle.
-          const edge = Math.min(1, (R - Math.sqrt(dx * dx + dy * dy)) / (2 * cellSize));
-          F[n] = phi * edge * flick; O[n] = 1 - 0.5 * (1 - edge); T[n] = Math.max(T[n]!, BURNER_T * edge);
-          w[n] = inflow * edge * flick;
+        if (inputs.taps.length) taps.push(...inputs.taps);
+        if (half > 0) {
+          transport(half);
+          half = 0;
+          if (dt < SPLIT_BELOW) return;
         }
-
-        // Taps drop a fuel puff + heat at a point (fire "ignites" there).
-        for (const t of inputs.taps) {
-          const [gx, gy, gz] = fluid.worldToGrid(t[0], t[1], t[2]);
-          const ci = Math.floor(gx), cj = Math.floor(gy), ck = Math.floor(gz);
-          for (let c = -1; c <= 1; c++) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
-            const i = ci + a, j = cj + b, k = ck + c;
-            if (i < 1 || j < 1 || k < 1 || i >= NX - 1 || j >= NY - 1 || k >= NZ - 1) continue;
-            const m = fluid.u.idx(i, j, k);
-            F[m] = Math.max(F[m]!, 1.5); T[m] = Math.max(T[m]!, 1200);
-          }
-        }
-
-        // --- chemistry
-        reactCells(F, O, T, S, omega, dt, {
-          ignition: p("ignition_temp"), rate: p("reaction_rate"), heat: p("heat_release"),
-          cooling: p("cooling"), mixing: p("mixing"), sootYield: p("soot_yield"), sootBurn: p("soot_burn"),
-        });
-
-        // --- forces: buoyancy against "down" (phone tilt), wind, mic gust
-        const buoy = p("buoyancy") * G;
-        const [gx, gy, gz] = inputs.gravity;
-        const gust = inputs.mic * 3;
-        const wx = p("wind_x") + gust, wy = p("wind_y");
-        const kw = 1 - Math.exp(-0.8 * dt);
-        n = 0;
-        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
-          const b = buoy * Math.max(0, T[n]! - T_AMBIENT) / T_AMBIENT * dt;
-          u[n] = u[n]! - b * gx + (wx - u[n]!) * kw;
-          v[n] = v[n]! - b * gy + (wy - v[n]!) * kw;
-          w[n] = w[n]! - b * gz;
-        }
-        // Turbulent gusts: smooth random forcing on the hot gas, so the flame never settles into a steady column.
-        const tk = p("turbulence") * 14 * dt;
-        n = 0;
-        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
-          const hot = T[n]! - T_AMBIENT;
-          if (hot < 150) continue;
-          const a = tk * Math.min(1, hot / 900);
-          turb.sample(i / NX, j / NY, k / NZ, tmp);
-          u[n] = u[n]! + a * tmp[0]!; v[n] = v[n]! + a * tmp[1]!; w[n] = w[n]! + 0.5 * a * tmp[2]!;
-        }
-        fluid.addVorticityConfinement(p("turbulence") * 4, dt);
-        // Gentle drag keeps the hot plume from accelerating without bound.
-        const drag = Math.exp(-1.5 * dt);
-        for (let m = 0; m < N; m++) { u[m] = u[m]! * drag; v[m] = v[m]! * drag; w[m] = w[m]! * drag; }
-
-        fluid.project();
-        fluid.advectVelocity(dt);
-        fluid.project();
-        fluid.advect(fuel, dt); fluid.advect(oxy, dt); fluid.advect(temp, dt); fluid.advect(soot, dt);
-
-        // Open boundaries: the outer shell is always fresh ambient air.
-        n = 0;
-        for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
-          if (i === 0 || j === 0 || i === NX - 1 || j === NY - 1 || k === NZ - 1) ambientCell(n);
-        }
+        if (dt < SPLIT_BELOW) { half = 2 * dt; forces(half, params, inputs); }
+        else { forces(dt, params, inputs); transport(dt); }
       },
       sample(out) {
         const pos = ctx.positions;

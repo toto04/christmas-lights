@@ -33,7 +33,9 @@ export class DdpSender {
   private timer?: ReturnType<typeof setInterval>;
   private lastError = "";
   constructor(host: string, private port = DDP_PORT) {
-    Bun.udpSocket({}).then((s) => (this.sock = s)).catch((e) => console.error("ddp socket", e));
+    // Linux reports an unreachable host asynchronously on the socket; without a handler that kills the process.
+    const onError = (e: unknown) => this.report(e);
+    Bun.udpSocket({ socket: { error: (...a: unknown[]) => onError(a.find((x) => x instanceof Error) ?? a[0]) } }).then((s) => (this.sock = s)).catch((e) => console.error("ddp socket", e));
     // Bun only sends to IP addresses, so resolve names here (and again now and then: DHCP may move the ESP32).
     const name = host.replace(/:\d+$/, "");
     const resolve = () => lookup(name, { family: 4 }).then((r) => { this.ip = r.address; }).catch((e) => this.report(e));

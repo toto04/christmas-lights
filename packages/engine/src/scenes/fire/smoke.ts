@@ -18,7 +18,7 @@ export const smokeScene: SceneDef = {
     const pad = 0.1;
     const ex = (max[0] - min[0]) * (1 + 2 * pad), ey = (max[1] - min[1]) * (1 + 2 * pad), ez = (max[2] - min[2]) * (1 + 2 * pad);
     const cellSize = Math.max(ex / NX, ey / NY, ez / NZ, 1e-3);
-    const fluid = new FluidSolver({ nx: NX, ny: NY, nz: NZ, cellSize, pressureIterations: 20 });
+    const fluid = new FluidSolver({ nx: NX, ny: NY, nz: NZ, cellSize, pressureIterations: 6 });
     const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2;
     const dmin: [number, number, number] = [cx - NX * cellSize / 2, cy - NY * cellSize / 2, min[2] - (max[2] - min[2]) * pad];
     fluid.setDomain(dmin, [dmin[0] + NX * cellSize, dmin[1] + NY * cellSize, dmin[2] + NZ * cellSize]);
@@ -45,8 +45,7 @@ export const smokeScene: SceneDef = {
         fluid.project();
         fluid.advectVelocity(dt);
         fluid.project();
-        fluid.advect(temp, dt);
-        fluid.advect(dens, dt);
+        fluid.advect(dt, temp, dens);
         const kt = Math.exp(-0.8 * dt), kd = Math.exp(-0.3 * dt);
         for (let m = 0; m < T.length; m++) { T[m] = T[m]! * kt; D[m] = D[m]! * kd; }
       },
