@@ -52,6 +52,29 @@ test("calibration ends when the client driving it disconnects", async () => {
   expect(await mode()).toBe("show");
 });
 
+test("the colour code runs on its own until calibration stops", async () => {
+  const frames: Uint8Array[] = [];
+  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", ddp: { send: (f) => { frames.push(f.slice()); } } });
+  try {
+    const phone = new WebSocket(`ws://localhost:${a.port}/ws`);
+    await new Promise((r) => (phone.onopen = r));
+    phone.send(JSON.stringify({ type: "cal.run", level: 50 }));
+    await Bun.sleep(700);
+    const lit = frames.filter((f) => f.some((v) => v)), steps = lit.filter((f, k) => !k || f.join() !== lit[k - 1]!.join());
+    expect(steps.length).toBeGreaterThanOrEqual(5);
+    expect(steps.length).toBeLessThanOrEqual(8);
+    phone.send(JSON.stringify({ type: "cal.stop" }));
+    await Bun.sleep(100);
+    frames.length = 0;
+    await Bun.sleep(100);
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.every((f) => f.every((v) => v === 0))).toBe(true); // the fake engine's frames
+    phone.close();
+  } finally {
+    a.stop();
+  }
+});
+
 test("unknown scene id is a 400", async () => {
   const r = await fetch(`http://localhost:${app.port}/api/scene`, { method: "POST", body: JSON.stringify({ id: "nope" }) });
   expect(r.status).toBe(400);

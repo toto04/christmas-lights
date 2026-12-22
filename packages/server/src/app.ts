@@ -2,7 +2,8 @@
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
 import { calFrameMask, calSequence } from "@xmas/engine";
 import type { ClientMsg, Coords, Engine, ServerMsg, ServerState } from "@xmas/engine";
-import { mkdir, writeFile } from "node:fs/promises";
+import { STEP_MS, liveFrame } from "@xmas/engine/calibration/live-code.ts";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import type { Controller } from "./controller.ts";
 import type { DdpSender } from "./ddp.ts";
@@ -28,6 +29,8 @@ export function createApp(opts: AppOpts) {
   let wled: WledStatus = { reachable: false, on: null };
   let calLevel = 128;
   let calMask: Uint8Array | null = null;
+  let calRun: ReturnType<typeof setTimeout> | null = null; // shows the next step of the colour code
+  let calStep = 0;
   let calClient: unknown = null; // socket driving the calibration
   const listeners = new Set<(s: ServerState) => void>();
   const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
@@ -76,9 +79,18 @@ export function createApp(opts: AppOpts) {
     if (ddp && streaming && !wledOff()) ddp.send(frame);
   }
 
+  /** The colour code follows the clock rather than the render loop, so that every step lasts equally long. */
+  function runCode() {
+    const now = performance.now();
+    calStep = Math.round(now / STEP_MS);
+    output(liveFrame(calStep, coords.led_count, calLevel));
+    calRun = setTimeout(runCode, (calStep + 1) * STEP_MS - now);
+  }
+
   function handleMsg(m: ClientMsg) {
     const n = coords.led_count;
     let mask: Uint8Array;
+    if (calRun && m.type.startsWith("cal.")) { clearTimeout(calRun); calRun = null; }
     switch (m.type) {
       case "setScene":
         if (!engine.scenes.some((s) => s.id === m.id)) throw new Error(`no such scene ${m.id}`);
@@ -104,6 +116,12 @@ export function createApp(opts: AppOpts) {
         broadcast({ type: "cal.shown", frame: m.frame });
         return;
       }
+      case "cal.run":
+        mode = "calibration";
+        calLevel = m.level;
+        calMask = null;
+        runCode();
+        break;
       case "cal.light":
         mode = "calibration";
         mask = calMask = new Uint8Array(n);
@@ -133,6 +151,14 @@ export function createApp(opts: AppOpts) {
         engine.setCoords(c);
         broadcast({ type: "coords", coords: c });
         changed();
+        return Response.json({ ok: true });
+      }
+      if (p === "/api/cal-log" && req.method === "POST") {
+        const data = await req.bytes(), dir = join(opts.dataDir, "cal-logs");
+        if (data.length > 40e6) return new Response("too large", { status: 413 });
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, `${new Date().toISOString().replace(/:/g, "-")}.bin`), data);
+        for (const old of (await readdir(dir)).sort().slice(0, -10)) await rm(join(dir, old));
         return Response.json({ ok: true });
       }
       if (p === "/api/scene" && req.method === "POST") {
@@ -168,7 +194,8 @@ export function createApp(opts: AppOpts) {
     last = now;
     let frame: Uint8Array;
     try {
-      frame = mode === "calibration" && calMask ? engine.renderMask(calMask, calLevel) : engine.tick(dt);
+      frame = calRun ? liveFrame(calStep, coords.led_count, calLevel)
+        : mode === "calibration" && calMask ? engine.renderMask(calMask, calLevel) : engine.tick(dt);
     } catch (e) {
       console.error("render error", e);
       return;
@@ -201,6 +228,7 @@ export function createApp(opts: AppOpts) {
     },
     stop() {
       clearInterval(timer);
+      if (calRun) clearTimeout(calRun);
       server.stop(true);
     },
   };

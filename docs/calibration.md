@@ -6,6 +6,21 @@ Goal: for each LED index `i`, estimate `(x, y, z)` in a tree-centred frame, with
 
 Every LED identifies itself through the coded patterns, so the 2D↔2D correspondences between views are known for free. That is normally the hardest part of photogrammetry. With ≥8 shared correspondences between two views you can estimate the relative camera pose (essential/fundamental matrix), triangulate, and refine everything with **bundle adjustment**. Phone IMU/compass data (DeviceOrientation) gives at best rotation, not position, and is noisy. It is optional, at most an initial guess.
 
+## What is built: walk around, live (`/calibrate.html`)
+
+The tree doesn't have to fit in the picture, and nobody has to stand still.
+
+- **Light code** (`live-code.ts`): every LED is always lit, in red, green or blue, and spells its ID with 10 colours of 120 ms each, over and over (`cal.run`). Always lit, so LEDs can be followed between frames and the exposure stays put.
+- **Following** (`live-blobs.ts`, `live-track.ts`): spots are matched from frame to frame. The step boundaries and the start of the word are worked out from the picture itself, so network delay doesn't matter.
+- **Map** (`live-map.ts`): every ~0.3 s a frame is added to a growing model of LEDs and phone positions, on the phone, in a worker. Once there is a map, it predicts which LED is where, and 4 matching steps are enough to name one (`live-pose.ts`).
+- **Phone sensors** are used only for "which way is up" (`motion.ts`). They drift too much to give a position, and the LEDs give a far better one.
+- **Recordings**: each walk is saved in `data/cal-logs/` (spots only, no pictures). `bun scripts/replay-walk.ts <file> [coords.json]` runs it again.
+- `?synth` walks a pretend phone around the current tree. `?spots` (stand still at ~8 spots) and `?classic` (four tripod views) are the older flows; they need the whole tree in the picture.
+
+In simulation, a 60 s walk at ~1.2 m places ~640 of 800 LEDs with a median error of 0.3% of the tree's radius.
+
+The rest of this page is the original design discussion.
+
 ## Two reconstruction strategies
 
 1. **Simple / orthographic (Matt Parker style).** Fixed camera (tripod). Rotate the tree, or stand at 0°/90°/180°/270° at the same distance. The front view gives (x, z) and the side view gives (y, z). Combine and average, using the opposite views for occluded LEDs. Crude but adequate for animations. A good **first milestone**.

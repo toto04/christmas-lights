@@ -11,7 +11,7 @@ This replaces [roadmap.md](roadmap.md) for the 2026 sprint. It's a gimmick: get 
 | LEDs | 800 WS2812B = 4 strands × 200, concatenated as indices 0–799 (strand s = indices 200s…200s+199). |
 | Transport | DDP over UDP 4048, 2 packets/frame, 50 fps, latest frame only. |
 | Server host | Farore (Proxmox). Docker container, `network_mode: host`, behind the **existing reverse proxy** for HTTPS (WebSocket upgrade must be enabled). |
-| Calibration | Live web capture page in iOS Safari over HTTPS. Phone on a tripod (or held steady) at **4 views: 0°/90°/180°/270°**. Binary + Manchester-coded IDs, per-pixel decoding, orthographic reconstruction. Decoding and reconstruction run **in the browser**; the server only lights patterns and stores the result. Free-viewpoint SfM is out of scope. |
+| Calibration | Live web page in iOS Safari over HTTPS: **walk around the tree**, close up, LEDs are placed as you go (see [calibration.md](calibration.md)). Everything runs **in the browser**; the server only shows the light code and stores the result. |
 | Fire | CPU fluid sim in TS (start at 24×24×48, tune by eye), real combustion + blackbody per [fire-simulation.md](fire-simulation.md). Runs on the server; the browser shows the streamed result. |
 | HA | WLED's native integration gives on/off/brightness. The server adds MQTT discovery: scene `select`, show `switch`, brightness `number`. The server stops streaming when WLED is off. |
 
@@ -35,7 +35,7 @@ The **contracts are already written**: `packages/engine/src/types.ts`, `protocol
 |---|---|---|
 | **Dec 21** | Dispatch **wave 1** (10 tasks, all parallel) | H1: flash WLED on the S3, wire level shifter + power, test one strand |
 | **Dec 22** | Merge wave 1, run **wave 2** (T05c fire, T07 calibration page, T10 integration), deploy to Farore | H2: all 4 strands on the tree, WLED shows its own effects on all 800 |
-| **Dec 23** | Fix whatever broke, tune the fire | Calibrate (dark room, 4 views), set up HA |
+| **Dec 23** | Fix whatever broke, tune the fire | Calibrate (walk around the tree), set up HA |
 | **Dec 24** | Stretch goals only if everything above works | Buffer |
 | **Dec 25** | 🎄 | |
 

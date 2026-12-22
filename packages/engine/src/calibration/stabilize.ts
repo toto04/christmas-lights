@@ -27,9 +27,9 @@ export interface Stabilized {
   problem?: "moved" | "few-leds";
 }
 
-interface Blobs { x: number[]; y: number[] }
+export interface Blobs { x: number[]; y: number[] }
 /** Buckets of reference blobs, for neighbour queries. */
-interface Grid { cell: number; cols: number; rows: number; items: number[][]; blobs: Blobs }
+export interface Grid { cell: number; cols: number; rows: number; items: number[][]; blobs: Blobs }
 
 const MIN_BLOBS = 10;
 const MAX_BLOBS = 2000;
@@ -128,20 +128,20 @@ function findBlobs(g: GrayImage, threshold: number): Blobs {
   return { x: found.map((b) => b.x), y: found.map((b) => b.y) };
 }
 
-function makeGrid(blobs: Blobs, width: number, height: number, cell: number): Grid {
+export function makeGrid(blobs: Blobs, width: number, height: number, cell: number): Grid {
   const cols = Math.ceil(width / cell), rows = Math.ceil(height / cell);
   const items: number[][] = Array.from({ length: cols * rows }, () => []);
   blobs.x.forEach((x, i) => items[Math.min(rows - 1, (blobs.y[i] / cell) | 0) * cols + Math.min(cols - 1, (x / cell) | 0)].push(i));
   return { cell, cols, rows, items, blobs };
 }
 
-function near(g: Grid, x: number, y: number, r: number, each: (i: number) => void): void {
+export function near(g: Grid, x: number, y: number, r: number, each: (i: number) => void): void {
   const x0 = Math.max(0, Math.floor((x - r) / g.cell)), x1 = Math.min(g.cols - 1, Math.floor((x + r) / g.cell));
   const y0 = Math.max(0, Math.floor((y - r) / g.cell)), y1 = Math.min(g.rows - 1, Math.floor((y + r) / g.cell));
   for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) for (const i of g.items[cy * g.cols + cx]) each(i);
 }
 
-function register(blobs: Blobs, grid: Grid, width: number, height: number, from: FrameMotion, radius: number): FrameMotion {
+export function register(blobs: Blobs, grid: Grid, width: number, height: number, from: FrameMotion, radius: number): FrameMotion {
   const n = blobs.x.length;
   if (n < MIN_BLOBS) return still(false);
   const cx = width / 2, cy = height / 2;

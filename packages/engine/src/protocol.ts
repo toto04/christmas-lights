@@ -30,12 +30,14 @@ export type ClientMsg =
   // Calibration (see calibration/patterns.ts for the frame sequence)
   | { type: "cal.start"; level: number } // enter calibration mode, all LEDs off; level 0..255 for lit LEDs
   | { type: "cal.show"; frame: number } // light frame index of calSequence(led_count); server replies cal.shown
+  | { type: "cal.run"; level: number } // calibration on the move: the colour code of calibration/live-code.ts, over and over
   | { type: "cal.light"; leds: number[] } // light only these LEDs (manual touch-up, stretch)
   | { type: "cal.stop" }; // back to show mode
 
 // HTTP API (server):
 //   GET  /api/coords        -> Coords
 //   PUT  /api/coords        <- Coords (validated, saved as data/coords.json + data/coords-history/<iso>.json, broadcast)
+//   POST /api/cal-log       <- recording of a calibration walk (calibration/live-log.ts), saved under data/cal-logs/
 //   GET  /api/coords.csv    -> GIFT CSV "x,y,z" per line
 //   GET  /api/state         -> ServerState
 //   POST /api/scene         <- { id }

@@ -242,7 +242,7 @@ export function p3p(P: number[][], d: number[][]): Pose[] {
 }
 
 /** Gauss-Newton refinement of one pose against fixed points (Huber-weighted). uv is normalised px. Also returns the information matrix. */
-function refinePose(f: number, start: Pose, X: Float64Array, uv: Float64Array, idx: number[], huber: number): { pose: Pose; info: Float64Array } {
+export function refinePose(f: number, start: Pose, X: Float64Array, uv: Float64Array, idx: number[], huber: number): { pose: Pose; info: Float64Array } {
   let pose = start, info: Float64Array = new Float64Array(36);
   for (let it = 0; it < 8; it++) {
     const A = new Float64Array(36), g = new Float64Array(6);

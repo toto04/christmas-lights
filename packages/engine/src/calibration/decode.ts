@@ -4,7 +4,13 @@ import { calBits, calDataBits } from "./patterns.ts";
 
 export interface GrayImage { width: number; height: number; data: Float32Array | Uint8ClampedArray } // luminance, row-major
 export interface Detection { i: number; u: number; v: number; weight: number } // pixel coords (u right, v down), weight ~ confidence
-export interface ViewDetections { width: number; height: number; points: Detection[] }
+export interface ViewDetections {
+  width: number;
+  height: number;
+  points: Detection[];
+  /** Which way is up, from the phone's sensors: a unit vector in the camera's frame (x right, y down, z forward). */
+  up?: number[];
+}
 
 interface Group { xs: number[]; ys: number[]; ws: number[] }
 

@@ -8,11 +8,12 @@ export class Camera {
   /** Set when the browser doesn't say which way the camera faces: a selfie camera would give a mirrored tree. */
   warning = "";
 
-  async start(): Promise<string> {
+  /** `still`: the largest picture and a locked, short exposure, for blinking patterns. Otherwise smooth HD video. */
+  async start(still = true): Promise<string> {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera not available (getUserMedia needs HTTPS or localhost). Try ?synth.");
     this.stop();
     const open = (facing: ConstrainDOMString) =>
-      navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: still ? 3840 : 1920 }, height: { ideal: still ? 2160 : 1080 }, frameRate: { ideal: 30 } } });
     // Insist on the rear camera first; computers without one get whatever they have, with a warning.
     this.stream = await open({ exact: "environment" }).catch((e: Error) => {
       if (e.name === "OverconstrainedError" || e.name === "NotFoundError") return open({ ideal: "environment" });
@@ -36,7 +37,7 @@ export class Camera {
     if (caps.exposureMode?.includes?.("manual")) adv.exposureMode = "manual";
     else if (caps.exposureMode?.includes?.("locked")) adv.exposureMode = "locked"; // eslint-disable-line
     if (caps.exposureCompensation) adv.exposureCompensation = caps.exposureCompensation.min;
-    if (Object.keys(adv).length) {
+    if (still && Object.keys(adv).length) {
       try { await track.applyConstraints({ advanced: [adv as MediaTrackConstraintSet] }); note = " (exposure constrained)"; } catch { /* unsupported */ }
     }
     const s = track.getSettings();
@@ -51,6 +52,33 @@ export class Camera {
       if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => { clearTimeout(t); r(); });
       else { clearTimeout(t); setTimeout(r, 50); }
     });
+  }
+
+  /** Calls back for every new video frame with its time in ms, until stop(). */
+  onFrame(each: (t: number) => void): () => void {
+    const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
+    let on = true, last = -1;
+    const next = () => {
+      if (!on) return;
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((now, meta) => { tick(meta.captureTime ?? now); });
+      else requestAnimationFrame((now) => tick(now));
+    };
+    const tick = (t: number) => {
+      if (on && t > last) { last = t; each(t); }
+      next();
+    };
+    next();
+    return () => { on = false; };
+  }
+
+  /** The current video frame in colour, its longer side `long` px. */
+  grabColor(long: number): ImageData {
+    const w = this.video.videoWidth, h = this.video.videoHeight, k = Math.min(1, long / Math.max(w, h)), c = this.canvas;
+    const cw = Math.round(w * k), ch = Math.round(h * k);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    g.drawImage(this.video, 0, 0, cw, ch);
+    return g.getImageData(0, 0, cw, ch);
   }
 
   /** Grab the current video frame as a gray image, downscaled to about `targetWidth` px. */

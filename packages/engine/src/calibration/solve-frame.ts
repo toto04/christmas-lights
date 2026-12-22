@@ -1,12 +1,13 @@
 // OWNER: S1. From an arbitrary SfM frame to the GIFT frame: find the vertical and the trunk, then scale. Plus strand clean-up.
 import { type Model, cameraCentre, registeredViews } from "./solve-ba.ts";
 import { cameraForward, cameraRight, cameraUp } from "./solve-pose.ts";
-import { cross, dot, median, mulVec, normalize, smallestEigenvector, solveSPD } from "./solve-math.ts";
+import { cross, dot, median, mulTVec, mulVec, normalize, smallestEigenvector, solveSPD } from "./solve-math.ts";
 
 const DEG = Math.PI / 180;
 // How far each cue is typically from the truth.
 const ROLL_SIGMA = 6 * DEG; // image "right" vs horizontal
 const PITCH_SIGMA = 12 * DEG; // viewing direction vs horizontal: people look up and down at the tree
+const SENSOR_SIGMA = 1 * DEG; // the phones' idea of up, averaged over the views
 const HEIGHT_SIGMA = 0.15; // camera height spread, relative to the distance between cameras and tree
 /** The LEDs of a whole tree are worth about this many independent measurements of its axis (bumps are correlated). */
 const SURFACE_SAMPLES = 60;
@@ -28,9 +29,10 @@ export interface Upright {
  * Vertical = the direction that best agrees with: camera "right" vectors are horizontal, viewing directions roughly so,
  * camera positions span a horizontal plane, and the LEDs form a surface of revolution (radius a quadratic in height)
  * around the trunk. The camera cues alone leave ~2° of error with sloppy handheld shots; a regular tree brings that down
- * to ~0.1°. A very lopsided one stays a few degrees off.
+ * to ~0.1°. A very lopsided one stays a few degrees off, unless the phone's sensors say which way is up (`ups`, per view
+ * in the camera's frame), which then outweighs the rest.
  */
-export function findUpright(m: Model): Upright | null {
+export function findUpright(m: Model, ups?: (number[] | undefined)[]): Upright | null {
   const views = registeredViews(m), P: number[][] = [], ids: number[] = [];
   for (let i = 0; i < m.has.length; i++) {
     if (!m.has[i]) continue;
@@ -66,6 +68,12 @@ export function findUpright(m: Model): Upright | null {
     up = dot(e, up) < 0 ? e.map((v) => -v) : e;
   }
 
+  const sensed = sensorUp(m, ups);
+  if (sensed) {
+    up = sensed;
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) M[3 * a + b] += ((a === b ? 1 : 0) - up[a] * up[b]) / SENSOR_SIGMA ** 2;
+  }
+
   // 2. Refine with the tree. The fit measures radii horizontally, so repeat it in the improved frame.
   // Where the cameras are, on average, as seen from the LEDs: ~0 if they surround the tree, ~1 if they all stand on one side.
   const towards = [0, 1, 2].map((c) => centres.reduce((s, q) => s + normalize([q[0] - mid[0], q[1] - mid[1], q[2] - mid[2]])[c], 0) / centres.length);
@@ -81,6 +89,14 @@ export function findUpright(m: Model): Upright | null {
   const margin = 0.06 * (sorted[last - 3] - sorted[3]);
   const stray = ids.filter((i, q) => viewsOf(m, i) === 2 && (off[q] > 6 || h[q] < sorted[3] - margin || h[q] > sorted[last - 3] + margin));
   return { A, cx: c[0], cy: c[1], stray };
+}
+
+/** The vertical according to the phone's sensors, if at least three views have it and they agree. */
+function sensorUp(m: Model, ups?: (number[] | undefined)[]): number[] | null {
+  const all = registeredViews(m).flatMap((k) => (ups?.[k] ? [normalize(mulTVec(m.poses[k]!.R, ups[k]))] : []));
+  if (all.length < 3) return null;
+  const mid = normalize([0, 1, 2].map((c) => median(all.map((v) => v[c]))));
+  return median(all.map((v) => Math.acos(Math.min(1, dot(v, mid))))) < 6 * DEG ? mid : null;
 }
 
 /** Right-handed orthonormal rows x, y, z. */

@@ -93,8 +93,12 @@ export function triangulateAll(o: Observations, m: Model, thr: number): void {
 
     let best = consistent(intersect(seen.map((_, s) => s)));
     if (best.length < seen.length) {
+      // Every pair, or an even sample of them when many views saw this LED.
+      const stride = Math.max(1, Math.floor((seen.length * (seen.length - 1)) / 2 / 60));
+      let turn = i; // a different sample per LED
       for (let a = 0; a < seen.length; a++) {
         for (let c = a + 1; c < seen.length; c++) {
+          if (turn++ % stride) continue;
           if (dot(rays[a], rays[c]) > MIN_PARALLAX_COS) continue;
           const got = consistent(intersect([a, c]));
           if (got.length > best.length) best = got;

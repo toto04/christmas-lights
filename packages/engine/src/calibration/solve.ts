@@ -31,6 +31,8 @@ export interface SolveResult {
   views: SolvedView[];
   /** Number of LEDs triangulated from ≥ 2 views (the others are interpolated). */
   measured: number;
+  /** Focal length / longer image side. */
+  focal: number;
 }
 
 // Noise levels are in normalised px (fractions of the longer image side).
@@ -38,7 +40,7 @@ const SIGMA_START = 0.0022;
 const SIGMA_MIN = 0.0004;
 const SIGMA_MAX = 0.004;
 /** Inlier gate, in sigmas. */
-const GATE = 3.5;
+export const GATE = 3.5;
 /** Fewest shared LEDs worth trying to relate two views with. */
 const MIN_SHARED = 20;
 /** Fewest consistent LEDs for a view to count as placed, and the share of the LEDs it should agree on. */
@@ -72,7 +74,7 @@ export function solveViews(views: ViewDetections[], strands: number[]): SolveRes
   return toResult(views, obs, best, strands);
 }
 
-interface Reconstruction {
+export interface Reconstruction {
   model: Model;
   sigma: number;
   /** See nearSideShare. Low if part of the model is folded or mirrored (or the tree is sparse or very lopsided). */
@@ -80,7 +82,7 @@ interface Reconstruction {
   score: number;
 }
 
-function toObservations(views: ViewDetections[], n: number): Observations {
+export function toObservations(views: ViewDetections[], n: number): Observations {
   const o: Observations = { n, views: views.length, x: new Float64Array(views.length * n).fill(NaN), y: new Float64Array(views.length * n).fill(NaN) };
   views.forEach((v, k) => {
     const long = Math.max(v.width, v.height);
@@ -127,10 +129,10 @@ function relate(o: Observations, a: number, b: number, f: number, focalSigma: nu
   return rel;
 }
 
-/** Two-view models, best first. */
-function startingPairs(o: Observations, rand: () => number): Model[] {
+/** Two-view models, best first, from view `from` on. */
+export function startingPairs(o: Observations, rand: () => number, from = 0): Model[] {
   const pairs: { a: number; b: number; score: number }[] = [];
-  for (let a = 0; a < o.views; a++) {
+  for (let a = from; a < o.views; a++) {
     for (let b = a + 1; b < o.views; b++) {
       const ids = sharedLeds(o, a, b);
       if (ids.length < MIN_SHARED) continue;
@@ -158,13 +160,13 @@ function startingPairs(o: Observations, rand: () => number): Model[] {
 }
 
 /** Bundle-adjust a model and its depth-reversed twin, keep the one that explains the perspective. */
-function resolveHandedness(o: Observations, m: Model, sigma: number, iterations: number): { model: Model; cost: number } {
+export function resolveHandedness(o: Observations, m: Model, sigma: number, iterations: number): { model: Model; cost: number } {
   const twin = depthReversed(m);
   const cost = bundleAdjust(o, m, sigma, iterations), twinCost = bundleAdjust(o, twin, sigma, iterations);
   return twinCost < cost ? { model: twin, cost: twinCost } : { model: m, cost };
 }
 
-const count = (a: Uint8Array): number => a.reduce((s, v) => s + v, 0);
+export const count = (a: Uint8Array): number => a.reduce((s, v) => s + v, 0);
 
 function medianParallax(m: Model, a: number, b: number): number {
   const A = cameraCentre(m.poses[a]!), B = cameraCentre(m.poses[b]!), out: number[] = [];
@@ -177,7 +179,7 @@ function medianParallax(m: Model, a: number, b: number): number {
 }
 
 /** Add every view that fits to a two-view model, then polish. */
-function grow(o: Observations, start: Model, strands: number[], rand: () => number): Reconstruction | null {
+export function grow(o: Observations, start: Model, strands: number[], rand: () => number): Reconstruction | null {
   let m = cloneModel(start);
   let sigma = SIGMA_START;
   // gates: one round of triangulation + bundle adjustment each, with the inlier gate widened by that factor.
@@ -206,7 +208,7 @@ function grow(o: Observations, start: Model, strands: number[], rand: () => numb
 }
 
 /** Of the LEDs a view sees, the share on its own side of the trunk; for the worst view. Close to 1 on a dense tree. */
-function nearSideShare(o: Observations, m: Model): number {
+export function nearSideShare(o: Observations, m: Model): number {
   const frame = findUpright(m);
   if (!frame) return 0;
   const flat = (p: ArrayLike<number>) => { const q = mulVec(frame.A, p); return [q[0] - frame.cx, q[1] - frame.cy]; };
@@ -225,7 +227,7 @@ function nearSideShare(o: Observations, m: Model): number {
   return worst;
 }
 
-function estimateSigma(o: Observations, m: Model): number {
+export function estimateSigma(o: Observations, m: Model): number {
   const r: number[] = [];
   for (const k of registeredViews(m)) for (let i = 0; i < o.n; i++) if (m.inlier[k * o.n + i]) r.push(residual(o, m, k, i));
   return Math.min(SIGMA_MAX, Math.max(SIGMA_MIN, median(r))); // the fit absorbs part of the noise, so don't divide by 1.18
@@ -235,7 +237,7 @@ const residual = (o: Observations, m: Model, k: number, i: number): number =>
   reprojError(m.f, m.poses[k]!, m.X[3 * i], m.X[3 * i + 1], m.X[3 * i + 2], o.x[k * o.n + i], o.y[k * o.n + i]);
 
 /** The registered view that agrees least with the others, if on fewer than half of the LEDs it shares with them; else -1. */
-function worstView(o: Observations, m: Model): number {
+export function worstView(o: Observations, m: Model): number {
   const views = registeredViews(m);
   let worst = -1, share = MIN_INLIER_SHARE;
   for (const k of views) {
@@ -252,7 +254,7 @@ function worstView(o: Observations, m: Model): number {
 }
 
 /** Register the unplaced view that knows the most LEDs. False if none fits. */
-function addNextView(o: Observations, m: Model, sigma: number, strands: number[], rand: () => number): boolean {
+export function addNextView(o: Observations, m: Model, sigma: number, strands: number[], rand: () => number): boolean {
   const waiting = m.poses
     .flatMap((p, k) => (p ? [] : [{ k, ids: Array.from({ length: o.n }, (_, i) => i).filter((i) => m.has[i] && !Number.isNaN(o.x[k * o.n + i])) }]))
     .sort((a, b) => b.ids.length - a.ids.length);
@@ -309,9 +311,9 @@ function linkThroughStrands(o: Observations, m: Model, k: number, strands: numbe
   return null;
 }
 
-function toResult(views: ViewDetections[], o: Observations, { model: m, sigma }: Reconstruction, strands: number[]): SolveResult | null {
+export function toResult(views: ViewDetections[], o: Observations, { model: m, sigma }: Reconstruction, strands: number[]): SolveResult | null {
   dropStrandOutliers(m, strands);
-  const frame = findUpright(m);
+  const frame = findUpright(m, views.map((v) => v.up));
   if (!frame) return null;
   for (const i of frame.stray) m.has[i] = 0;
   const measured = count(m.has);
@@ -372,5 +374,6 @@ function toResult(views: ViewDetections[], o: Observations, { model: m, sigma }:
       return { registered: true, rmsPx: Math.sqrt(sum / Math.max(1, cnt)) * Math.max(v.width, v.height), position: toGift(cam) };
     }),
     measured,
+    focal: m.f,
   };
 }
