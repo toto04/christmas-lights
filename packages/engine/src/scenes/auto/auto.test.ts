@@ -263,7 +263,7 @@ describe("auto show", () => {
 
 describe("auto show over the real pool", () => {
   test("visits every scene, stays finite, never black >1 s, reports worst step time", () => {
-    const pool = scenes.filter((s) => s.id !== "auto-show");
+    const pool = scenes.filter((s) => s.id !== "auto-show" && s.id !== "smoke"); // the pool in scenes/index.ts leaves smoke out too
     expect(pool.length).toBeGreaterThan(1);
     const seen = new Set<string>();
     const [def] = makeAutoShow(pool, { seed: 3, onSwitch: (id) => seen.add(id) });

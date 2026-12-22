@@ -9,6 +9,8 @@ const COST_BUDGET_MS = 8;
 const RETRY_S = 5;
 /** Parameter drift: at most this share of a param's range around its default, at variation = 1. */
 const DRIFT_RANGE = 0.3;
+/** ...and at most this share of the way to its min or max, so a small default never drifts to 0 (a black tree). */
+const DRIFT_ROOM = 0.6;
 /** Colour drift: hue shift in degrees at variation = 1. */
 const DRIFT_HUE = 15;
 
@@ -232,7 +234,8 @@ class AutoShow implements Scene {
     for (const d of c.drifts) {
       const w = wander(d, c.t) * variation;
       if (d.kind === "number") {
-        p[d.key] = Math.min(d.max, Math.max(d.min, d.def + w * DRIFT_RANGE * (d.max - d.min)));
+        const room = w < 0 ? d.def - d.min : d.max - d.def;
+        p[d.key] = d.def + w * Math.min(DRIFT_RANGE * (d.max - d.min), DRIFT_ROOM * room);
       } else {
         p[d.key] = hsvToHex((((d.hsv[0] + w * DRIFT_HUE) % 360) + 360) % 360, d.hsv[1], d.hsv[2]);
       }
