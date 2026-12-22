@@ -8,17 +8,29 @@ const aces = (x: number) => {
 };
 
 /**
+ * Temporal dithering turns a level between two bytes into flashes of the upper one. On separate LEDs that shows at the
+ * bottom of the range, where a single step is a large change: 0 ↔ 1 looks like red, green and blue sparks in the dark.
+ * So there is none below DITHER_FROM, and it reaches full strength at DITHER_FULL, where a step is a few percent.
+ */
+const DITHER_FROM = 10;
+const DITHER_FULL = 30;
+/** Without dithering a level keeps its byte until it is this far from it, so noise around a half doesn't flicker either. */
+const HOLD = 0.7;
+
+/**
  * Shared output stage: linear HDR → 8-bit PWM bytes.
- * Order: exposure → tone map → white balance → brightness → current limit (scale whole frame) → temporal dither → quantize.
- * No gamma: WS2812B PWM is linear in light. Stateful (dither error accumulators), one instance per LED count.
+ * Order: exposure → tone map → white balance → brightness → current limit (scale whole frame) → temporal dither (bright levels only) → quantize.
+ * No gamma: WS2812B PWM is linear in light. Stateful (dither error accumulators, last bytes), one instance per LED count.
  */
 export class OutputStage {
   private s: OutputSettings;
   private err: Float32Array;
+  private last: Uint8Array;
   private tmp: Float32Array;
   constructor(count: number, settings: OutputSettings) {
     this.s = { ...settings };
     this.err = new Float32Array(count * 3);
+    this.last = new Uint8Array(count * 3);
     this.tmp = new Float32Array(count * 3);
   }
   setSettings(s: Partial<OutputSettings>): void {
@@ -41,10 +53,19 @@ export class OutputStage {
     const amps = (sum * mAPerChannel) / 1000;
     const scale = amps > maxCurrentA ? maxCurrentA / amps : 1;
     for (let k = 0; k < n; k++) {
-      let v = t[k]! * scale * 255;
-      if (dither) v += this.err[k]!;
-      const q = Math.max(0, Math.min(255, Math.round(v)));
-      if (dither) this.err[k] = v - q;
+      const v = t[k]! * scale * 255;
+      let q: number;
+      if (v < DITHER_FROM) {
+        q = this.last[k]!;
+        if (Math.abs(v - q) >= HOLD) q = Math.round(v);
+        else if (v < 1 - HOLD) q = 0; // black is black
+        this.err[k] = 0;
+      } else if (dither) {
+        const want = v + this.err[k]! * Math.min(1, (v - DITHER_FROM) / (DITHER_FULL - DITHER_FROM));
+        q = Math.min(255, Math.round(want));
+        this.err[k] = want - q;
+      } else q = Math.min(255, Math.round(v));
+      this.last[k] = q;
       out[k] = q;
     }
   }

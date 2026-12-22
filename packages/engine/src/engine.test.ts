@@ -39,14 +39,29 @@ test("output stage", () => {
   const amps = out.reduce((a, v) => a + v / 255, 0) * DEFAULT_OUTPUT.mAPerChannel / 1000;
   expect(amps).toBeLessThanOrEqual(0.1 + 0.005);
 
+  // Averages out to the exact level where a step can't be seen.
   const d = new OutputStage(1, { ...DEFAULT_OUTPUT, toneMap: "none", brightness: 1, dither: true });
   const o1 = new Uint8Array(3);
   let total = 0;
   for (let f = 0; f < 100; f++) {
-    d.process(new Float32Array(3).fill(0.5 / 255), o1);
+    d.process(new Float32Array(3).fill(60.5 / 255), o1);
     total += o1[0]!;
   }
-  expect(total).toBe(50);
+  expect(total).toBe(6050);
+});
+
+test("dim LEDs hold still instead of sparkling", () => {
+  const d = new OutputStage(1, { ...DEFAULT_OUTPUT, toneMap: "none", brightness: 1, dither: true });
+  const out = new Uint8Array(3);
+  const show = (...levels: number[]) => { d.process(Float32Array.from(levels, (v) => v / 255), out); return [...out]; };
+  for (let f = 0; f < 200; f++) expect(show(0.05, 0.3, 0.6)).toEqual([0, 0, 0]);
+  show(1, 2, 5);
+  // noise around the halfway point between two bytes
+  for (let f = 0; f < 200; f++) expect(show(1.5 + 0.15 * Math.sin(f), 2.5 + 0.15 * Math.cos(f), 5.4)).toEqual([1, 2, 5]);
+  expect(show(0, 0, 0)).toEqual([0, 0, 0]);
+  // coming down from bright leaves nothing behind
+  for (let f = 0; f < 10; f++) show(80.4, 80.4, 80.4);
+  for (let f = 0; f < 50; f++) expect(show(0.1, 0, 0.2)).toEqual([0, 0, 0]);
 });
 
 test("engine stepping and smoothing", () => {
