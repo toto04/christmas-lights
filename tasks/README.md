@@ -19,6 +19,7 @@ Each `Txx.md` card is self-contained work for one (cheap) coding agent. Read [do
 - Output is linear HDR RGB. The default tone map is per channel, x / (1 + x), so bright saturated colours bleach to white. Keep them below ~1, or pre-shape as at the end of `scenes/fire/index.ts`.
 - No interactivity: ignore `inputs`. The scene must be worth watching on its own for minutes: change on several time scales, no short loop.
 - Integrate speeds over time (`phase += speed * dt`, never `speed * t`), so sliders don't cause jumps. Randomness from a seeded generator. No allocation per step in hot loops.
+- In the auto show a scene gets about 75 s and starts fresh each time. Any default cycle must tell its whole story in ≤ 80 s.
 - Budget unless the card says otherwise: step + sample < 5 ms.
 - Default params must look good untouched. 4–6 plain params; the rest `advanced`.
 - The registry (`scenes/index.ts`) already includes your folder's array. Don't edit it.
@@ -55,10 +56,10 @@ Finish with a 3-line summary: what works, what doesn't, any contract problems.
 | [S1](S1.md) | Free-viewpoint calibration solver | 3a | Opus | L |
 | [S4](S4.md) | Auto show (playlist, crossfades, drifting params) | 3a | Sonnet | M |
 | [S5](S5.md) | Snowfall scene | 3a | Sonnet | M |
-| [S2](S2.md) | Live handheld capture page (needs S1) | 3b | Sonnet | M |
-| [S6](S6.md) | Thunderstorm scene | 3b | Sonnet | M |
-| [S7](S7.md) | Fireworks scene | 3b | Haiku | S |
-| [S3](S3.md) | Calibration touch-up page (needs S2) | 3c | Sonnet | S |
+| [S2](S2.md) | Live handheld capture page (needs S1) | 3b | Sonnet 5.6 | M |
+| [S6](S6.md) | Thunderstorm scene | 3b | Sonnet 5.6 | M |
+| [S7](S7.md) | Fireworks scene | 3b | Sonnet 5.6 | S |
+| [S3](S3.md) | Calibration touch-up page (needs S2) | 3c | Sonnet 5.6 | S |
 | [S8](S8.md) | Liquid scene (FLIP) | 3c | Opus | L |
-| [S9](S9.md) | Reaction–diffusion scene | 3c | Sonnet | M |
+| [S9](S9.md) | Reaction–diffusion scene | 3c | Sonnet 5.6 | M |
 | [H1](H1.md) | Hardware checklist (you, not an agent) | – | – | – |
