@@ -18,8 +18,7 @@ export const badAppleScene: SceneDef = {
   name: "Bad Apple",
   description:
     "Projection mapping: the Bad Apple!! shadow-art video, drawn so it reads as a flat picture from one spot. " +
-    "Set the direction you're watching from (0° = +x, where calibration started). Run scripts/bad-apple.ts once to install the video; until then a placeholder apple bounces. " +
-    "The portal plays the song in sync (🔊 button, top left).",
+    "Set \"View from\" to where you're watching from; the song plays here, in step.",
   projected: true,
   params: [
     num("azimuth", "View from", 0, 360, 45, 1, { unit: "°" }),

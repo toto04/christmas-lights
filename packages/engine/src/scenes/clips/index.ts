@@ -54,8 +54,7 @@ export const clipsScene: SceneDef = {
   id: CLIPS_ID,
   name: "Clips",
   description:
-    "Plays your videos on the tree. Upload and pick them under Clips; set the direction you're watching from (0° = +x, where calibration started). " +
-    "The portal plays the sound in sync (🔊 button, top left).",
+    "Plays your videos on the tree. Set \"View from\" to where you're watching from; the sound plays here, in step.",
   projected: true,
   params: [
     { key: "clip", label: "Clip", type: "clip", default: "" },

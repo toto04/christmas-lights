@@ -1,6 +1,7 @@
 // ?mock mode: no server. A fake connection with a dummy scene schema and fake animated frames.
 import type { ClientMsg, ServerMsg, ServerState } from "@xmas/engine/protocol.ts";
 import type { SceneInfo } from "@xmas/engine/types.ts";
+import { SceneMemory } from "@xmas/engine/presets.ts";
 import { DEFAULT_OUTPUT } from "@xmas/engine/types.ts";
 import { sampleTree } from "@xmas/engine/coords.ts";
 
@@ -20,10 +21,17 @@ export function mockConnect(onMessage: (m: ServerMsg) => void, onFrame: (rgb: Ui
   const coords = sampleTree();
   const state: ServerState = {
     mode: "show", streaming: true, sceneId: "rainbow", output: { ...DEFAULT_OUTPUT },
-    params: { speed: 0.5, scale: 1, mirror: false, tint: "#ff8800", axis: "z", gamma: 1 },
+    params: { speed: 0.5, scale: 1, mirror: false, tint: "#ff8800", axis: "z", gamma: 1 }, preset: null,
     wled: { reachable: true, on: true },
   };
-  const push = () => onMessage({ type: "state", state: structuredClone(state) });
+  const memory = new SceneMemory(scenes);
+  const push = () => {
+    memory.remember(state.sceneId, state.params);
+    state.preset = memory.base(state.sceneId);
+    onMessage({ type: "presets", presets: memory.presets() });
+    onMessage({ type: "state", state: structuredClone(state) });
+  };
+  const show = (id: string) => { state.sceneId = id; state.params = { ...memory.look(id, null), ...memory.recall(id) }; };
   setTimeout(() => onMessage({ type: "hello", coords, scenes, state: structuredClone(state) }), 0);
 
   const frame = new Uint8Array(coords.leds.length * 3);
@@ -41,8 +49,12 @@ export function mockConnect(onMessage: (m: ServerMsg) => void, onFrame: (rgb: Ui
 
   return {
     send(m: ClientMsg) {
-      if (m.type === "setScene") { state.sceneId = m.id; state.params = {}; }
-      else if (m.type === "setParams") Object.assign(state.params, m.params);
+      if (m.type === "setScene") show(m.id);
+      else if (m.type === "setParams") { Object.assign(state.params, m.params); if (m.preset !== undefined) memory.setBase(state.sceneId, m.preset); }
+      else if (m.type === "applyPreset") { Object.assign(state.params, memory.look(state.sceneId, m.id)); memory.setBase(state.sceneId, m.id); }
+      else if (m.type === "savePreset") memory.setBase(m.sceneId, memory.save(m.sceneId, m.name, m.params ?? state.params).id);
+      else if (m.type === "renamePreset") memory.rename(m.id, m.name);
+      else if (m.type === "deletePreset") memory.remove(m.id);
       else if (m.type === "setStreaming") state.streaming = m.on;
       else if (m.type === "setOutput") Object.assign(state.output, m.output);
       else return;

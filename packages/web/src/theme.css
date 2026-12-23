@@ -1,0 +1,20 @@
+/* Shared by the portal, calibration and touch-up: a room at night, pine and warm bulbs. */
+:root {
+  color-scheme: dark;
+  accent-color: var(--bulb);
+  --night: #050908;
+  --panel: #0e1513;
+  --raised: #18221e;
+  --raised-2: #223029;
+  --line: #24312c;
+  --text: #e8efea;
+  --muted: #98a8a0;
+  --bulb: #ffc56e;
+  --on-bulb: #2a1a02;
+  --good: #7ed6a2;
+  --bad: #ff9184;
+  --bad-bg: #4b1d1a;
+  --warn-bg: #4d3a16;
+  --go: #23704a;
+  --link: #ffd595;
+}

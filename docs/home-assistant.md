@@ -6,7 +6,7 @@
 - `MQTT_URL=mqtt://homeassistant.local:1883` (empty = bridge off)
 - `MQTT_USER`, `MQTT_PASS` if the broker needs them
 
-The server publishes a device **Xmas Tree 3D** via MQTT discovery (`homeassistant/...`) with a **Scene** select, a **3D show** switch (streaming on/off) and a **Show brightness** number (0–100). Availability uses an LWT, and it reconnects forever.
+The server publishes a device **Xmas Tree 3D** via MQTT discovery (`homeassistant/...`) with a **Scene** select, a **3D show** switch (streaming on/off) and a **Show brightness** number (0–100). A scene comes back with the parameters it last had. Availability uses an LWT, and it reconnects forever.
 
 **Example automation** (show on at sunset):
 

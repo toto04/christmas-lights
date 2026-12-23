@@ -12,7 +12,7 @@ function fakeController(state?: Partial<ServerState>) {
   const calls: string[] = [];
   let listener: ((s: ServerState) => void) | null = null;
   const s: ServerState = {
-    mode: "show", streaming: true, sceneId: "rainbow", params: {},
+    mode: "show", streaming: true, sceneId: "rainbow", params: {}, preset: null,
     output: { brightness: 0.6, exposure: 1, toneMap: "reinhard", whiteBalance: [1, 1, 1], maxCurrentA: 15, mAPerChannel: 20, dither: true },
     wled: { reachable: true, on: true }, ...state,
   };

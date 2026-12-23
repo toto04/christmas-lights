@@ -1,0 +1,67 @@
+import { expect, test } from "bun:test";
+import { SceneMemory, cleanParams, sameLook } from "./presets.ts";
+import type { ParamSpec } from "./types.ts";
+
+const specs: ParamSpec[] = [
+  { key: "speed", label: "Speed", type: "number", min: 0, max: 2, step: 0.1, default: 1 },
+  { key: "on", label: "On", type: "boolean", default: true },
+  { key: "tint", label: "Tint", type: "color", default: "#ff0000" },
+  { key: "kind", label: "Kind", type: "select", options: ["a", "b"], default: "a" },
+  { key: "clip", label: "Clip", type: "clip", default: "" },
+];
+const defs = [{ id: "one", params: specs }, { id: "two", params: specs.slice(0, 1) }];
+
+test("only usable values get through", () => {
+  expect(cleanParams(specs, { speed: 9, on: "yes", tint: "red", kind: "c", clip: "x", gone: 1 })).toEqual({ speed: 2, clip: "x" });
+  expect(cleanParams(specs, { speed: NaN, on: false, tint: "#00FF00", kind: "b" })).toEqual({ on: false, tint: "#00FF00", kind: "b" });
+  expect(cleanParams(specs, null)).toEqual({});
+});
+
+test("a scene remembers what was changed, and follows the defaults for the rest", () => {
+  const m = new SceneMemory(defs);
+  m.remember("one", { speed: 0.5, on: true, tint: "#FF0000", kind: "a", clip: "c1" });
+  m.remember("two", { speed: 2 });
+  expect(m.savedScenes()).toEqual({ one: { params: { speed: 0.5, clip: "c1" } }, two: { params: { speed: 2 } } });
+  const later = new SceneMemory(defs, JSON.parse(JSON.stringify({ scenes: m.savedScenes() })));
+  expect(later.recall("one")).toEqual({ speed: 0.5, clip: "c1" });
+  expect(later.recall("two")).toEqual({ speed: 2 });
+  expect(() => later.recall("nope")).toThrow("no such scene");
+});
+
+test("presets: save, update by name, rename, delete", () => {
+  const m = new SceneMemory(defs);
+  const p = m.save("one", "  Slow   red ", { speed: 0.2, clip: "c1" });
+  expect(p).toMatchObject({ sceneId: "one", name: "Slow red", params: { speed: 0.2, on: true, tint: "#ff0000", kind: "a" } });
+  expect("clip" in p.params).toBe(false); // which clip is on isn't part of the look
+  m.setBase("one", p.id);
+  m.remember("one", { speed: 0.3 });
+  expect(m.base("one")).toBe(p.id); // survives further changes
+  expect(sameLook(specs, { speed: 0.3 }, p.params)).toBe(false);
+  expect(m.save("one", "slow RED", { speed: 0.3 }).id).toBe(p.id);
+  expect(m.presets()).toHaveLength(1);
+  expect(m.look("one", p.id).speed).toBe(0.3);
+  expect(m.look("one", null)).toEqual({ speed: 1, on: true, tint: "#ff0000", kind: "a" });
+
+  const q = m.save("one", "Other", {});
+  m.save("two", "Other", {}); // another scene's names are its own
+  expect(() => m.rename(q.id, "Slow Red")).toThrow("already");
+  m.rename(q.id, "OTHER");
+  expect(m.find(q.id).name).toBe("OTHER");
+  expect(() => m.save("one", " ", {})).toThrow("name");
+  m.remove(p.id);
+  expect(m.base("one")).toBeNull();
+  expect(() => m.look("one", p.id)).toThrow("no longer");
+});
+
+test("float noise isn't a change", () => {
+  expect(sameLook(specs, { speed: 0.1 + 0.2 }, { speed: 0.3 })).toBe(true);
+});
+
+test("broken saved data doesn't stop the show, unknown scenes' presets are kept", () => {
+  const future = { id: "p", sceneId: "future", name: "F", params: { x: 1 } };
+  const m = new SceneMemory(defs, { scenes: { one: null, two: { params: { speed: "fast" } }, x: 3 }, presets: [null, 4, { id: "q" }, future] });
+  expect(m.recall("one")).toEqual({});
+  expect(m.recall("two")).toEqual({});
+  expect(m.presets()).toEqual([future]);
+  expect(new SceneMemory(defs, { presets: "what" }).presets()).toEqual([]);
+});

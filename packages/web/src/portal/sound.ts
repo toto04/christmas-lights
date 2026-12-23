@@ -2,6 +2,7 @@
 // small drift is absorbed by nudging the playback rate, big jumps (start, loop, scene switch) by seeking.
 // Browsers only start audio after a tap, so the button doubles as the "allow sound" gesture.
 import type { SceneMedia } from "@xmas/engine/types.ts";
+import { el, icon, store } from "./dom.ts";
 
 const SEEK_OVER = 0.3; // s of drift fixed by seeking instead of rate nudging
 const NUDGE = 0.5; // rate correction per second of drift
@@ -10,27 +11,25 @@ const KEY = "xmas.sound";
 
 export class Sound {
   private audio = new Audio();
-  private btn = document.createElement("button");
+  readonly button = el("button", { type: "button", id: "sound", hidden: true });
+  private drawn = "";
   private media: SceneMedia | null = null;
   private at = 0; // performance.now() when media arrived
   private enabled = true;
   private blocked = false;
 
-  constructor(parent: HTMLElement) {
-    try { this.enabled = localStorage.getItem(KEY) !== "off"; } catch { /* private mode */ }
+  constructor() {
+    this.enabled = store.get(KEY) !== "off";
     this.audio.preload = "auto";
-    this.btn.id = "sound";
-    this.btn.hidden = true;
-    this.btn.onclick = () => {
+    this.button.onclick = () => {
       // a tap while blocked means "yes, play": don't treat it as a mute
       if (this.enabled && !this.blocked) this.enabled = false;
       else { this.enabled = true; this.blocked = false; }
-      try { localStorage.setItem(KEY, this.enabled ? "on" : "off"); } catch { /* ignore */ }
+      store.set(KEY, this.enabled ? "on" : "off");
       this.sync(); // inside the tap, so iOS lets play() through
     };
     // any tap on the page also counts as permission, if sound is wanted
     addEventListener("pointerdown", () => { if (this.blocked && this.enabled) { this.blocked = false; this.sync(); } });
-    parent.append(this.btn);
     setInterval(() => this.sync(), 250);
   }
 
@@ -40,10 +39,19 @@ export class Sound {
     this.sync();
   }
 
+  private draw() {
+    this.button.hidden = !this.media;
+    const now = !this.enabled ? "off" : this.blocked ? "ask" : "on";
+    if (now === this.drawn) return;
+    this.drawn = now;
+    this.button.className = now;
+    this.button.replaceChildren(icon(now === "off" ? "soundOff" : "soundOn"), ...(now === "ask" ? ["Play sound"] : []));
+    this.button.title = this.button.ariaLabel = { off: "Turn the sound on", ask: "Play the sound here", on: "Turn the sound off" }[now];
+  }
+
   private sync() {
     const m = this.media, a = this.audio;
-    this.btn.hidden = !m;
-    this.btn.textContent = !this.enabled ? "🔇 Sound off" : this.blocked ? "🔈 Tap for sound" : "🔊 Sound on";
+    this.draw();
     if (!m || !this.enabled || !m.playing || this.blocked) {
       if (!a.paused) a.pause();
       return;
@@ -63,7 +71,7 @@ export class Sound {
     }
     if (a.paused) {
       a.play().catch((e: DOMException) => {
-        if (e.name === "NotAllowedError") { this.blocked = true; this.btn.textContent = "🔈 Tap for sound"; }
+        if (e.name === "NotAllowedError") { this.blocked = true; this.draw(); }
       });
     }
   }

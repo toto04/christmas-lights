@@ -1,6 +1,6 @@
 // Clip library in the side panel: upload videos, watch them convert, play and delete them.
 import type { ClientMsg, ClipInfo, ServerState } from "@xmas/engine/protocol.ts";
-import { el } from "./dom.ts";
+import { el, icon, iconButton } from "./dom.ts";
 
 const CHUNK = 4 << 20; // small enough for whatever proxy sits in front of the server
 const RETRIES = 4;
@@ -17,7 +17,8 @@ const time = (s: number) => `${Math.floor(Math.round(s) / 60)}:${String(Math.rou
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
 export class Clips {
-  readonly root = el("div", { id: "clips" });
+  readonly root = el("details", { id: "clips" });
+  private count = el("span", { className: "count" });
   private list = el("div");
   private error = el("p", { className: "err", hidden: true });
   private clips: ClipInfo[] = [];
@@ -33,9 +34,9 @@ export class Clips {
       this.error.hidden = true;
       for (const f of files) await this.upload(f);
     };
-    const add = el("button", { textContent: "＋ Upload video" });
+    const add = el("button", { type: "button", className: "add" }, icon("plus"), "Upload videos");
     add.onclick = () => file.click();
-    this.root.append(el("h2", { textContent: "Clips" }), this.list, this.error, add, file);
+    this.root.append(el("summary", {}, "Your clips", this.count), this.list, this.error, add, file);
     addEventListener("beforeunload", (e) => { if (this.mine.size) e.preventDefault(); });
   }
 
@@ -78,21 +79,21 @@ export class Clips {
   }
 
   private render() {
+    this.count.textContent = this.clips.length ? String(this.clips.length) : "";
     this.list.replaceChildren(...this.clips.map((c) => {
-      const play = el("button", { textContent: c.id === this.playing ? "↻" : "▶", disabled: c.status !== "ready", title: c.id === this.playing ? "Play from the start" : "Play" });
-      play.ariaLabel = `Play ${c.name}`;
-      play.onclick = () => this.send({ type: "playClip", id: c.id });
+      const on = c.id === this.playing;
+      const play = iconButton(on ? "restart" : "play", `Play ${c.name}${on ? " from the start" : ""}`, () => this.send({ type: "playClip", id: c.id }));
+      play.disabled = c.status !== "ready";
       const busy = c.status === "uploading" || c.status === "converting";
       const info = c.status === "ready" ? `${time(c.duration ?? 0)} · ${size(c.bytes ?? 0)}${c.audio ? "" : " · no sound"}`
         : c.status === "failed" ? c.error ?? "failed"
         : c.status === "queued" ? "waiting to convert" : `${c.status} ${Math.floor(c.progress * 100)}%`;
-      const del = el("button", { textContent: busy || c.status === "queued" ? "✕" : "🗑" });
-      del.title = del.ariaLabel = `${busy || c.status === "queued" ? "Cancel" : "Delete"} ${c.name}`;
-      del.onclick = () => {
+      const cancel = busy || c.status === "queued";
+      const del = iconButton(cancel ? "close" : "bin", `${cancel ? "Cancel" : "Delete"} ${c.name}`, () => {
         if (c.status === "ready" && !confirm(`Delete "${c.name}" from the server?`)) return;
         call("DELETE", `/api/clips/${c.id}`).catch((e) => this.fail(c.name, e));
-      };
-      return el("div", { className: `clip ${c.status}${c.id === this.playing ? " on" : ""}` }, play,
+      }, "del");
+      return el("div", { className: `clip ${c.status}${on ? " on" : ""}` }, play,
         el("div", { className: "what" },
           el("div", { className: "name", textContent: c.name, title: c.name }),
           el("div", { className: "info", textContent: info }),

@@ -39,8 +39,8 @@ export const doomScene: SceneDef = {
   id: "doom",
   name: "Doom",
   description:
-    "Yes, it runs Doom: the original engine plays its own demos on the server, and the tree is the screen. " +
-    "Set the direction you're watching from (0° = +x, where calibration started). Run scripts/doom/build.ts once to install the game; until then the tree just glows red.",
+    "Yes, it runs Doom: the original engine plays its own demos, and the tree is the screen. " +
+    "Set \"View from\" to where you're watching from.",
   projected: true,
   params: [
     ...viewParams(1.1),

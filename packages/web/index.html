@@ -3,50 +3,24 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Xmas tree</title>
-<style>
-  html, body { margin: 0; height: 100%; background: #05060a; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
-  #app { position: fixed; inset: 0; }
-  #view { position: absolute; inset: 0; }
-  #view canvas { display: block; }
-  #panel { position: absolute; top: 0; right: 0; width: 300px; max-height: 100%; overflow-y: auto; box-sizing: border-box;
-    background: rgba(15,17,24,.88); backdrop-filter: blur(6px); padding: 10px 12px; border-bottom-left-radius: 8px; }
-  #panel.collapsed .body { display: none; }
-  #panel header { display: flex; align-items: center; gap: 8px; }
-  #panel header h1 { font-size: 15px; margin: 0; flex: 1; }
-  #panel button { background: #2a2f3d; color: #ddd; border: 0; border-radius: 4px; padding: 6px 10px; font: inherit; }
-  .row { display: grid; grid-template-columns: 90px 1fr auto; align-items: center; gap: 6px; margin: 6px 0; }
-  .row > label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row input[type=range] { width: 100%; min-width: 0; }
-  .row select, .row input[type=color] { grid-column: 2 / 4; }
-  .row .val { font-variant-numeric: tabular-nums; font-size: 12px; opacity: .8; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; opacity: .6; margin: 14px 0 4px; }
-  .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #444; }
-  .badge.ok { background: #1f6b3a; } .badge.bad { background: #8a2b2b; }
-  a { color: #8ab4ff; }
-  #panel button:disabled { opacity: .35; }
-  .clip { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin: 6px 0; padding: 4px; border-radius: 6px; }
-  .clip.on { background: rgba(138,180,255,.15); }
-  .clip .what { min-width: 0; }
-  .clip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .clip .info { font-size: 12px; opacity: .65; }
-  .clip.failed .info, #clips .err { color: #ff9b9b; opacity: 1; font-size: 12px; }
-  .clip progress { width: 100%; height: 6px; }
-  #sound { position: absolute; left: 12px; top: 12px; background: rgba(15,17,24,.88); color: #ddd; border: 0; border-radius: 6px;
-    padding: 8px 12px; font: inherit; backdrop-filter: blur(6px); }
-  #picture { position: absolute; left: 12px; top: 56px; width: 200px; background: rgba(15,17,24,.88); border-radius: 6px; padding: 6px; backdrop-filter: blur(6px); font-size: 12px; }
-  #picture[hidden] { display: none; }
-  #picture .bar { display: flex; align-items: center; gap: 8px; }
-  #picture .bar button { background: none; border: 0; color: inherit; font: inherit; padding: 4px; flex: 1; text-align: left; }
-  #picture .screen { position: relative; margin-top: 4px; line-height: 0; }
-  #picture canvas { width: 100%; border-radius: 3px; background: #000; }
-  #picture canvas.leds { position: absolute; inset: 0; background: none; pointer-events: none; }
-  #picture.closed { width: auto; } #picture.closed .screen, #picture.closed label { display: none; }
-  @media (max-width: 600px) {
-    #picture { width: 150px; }
-    #panel { width: 100%; border-radius: 8px 8px 0 0; top: auto; bottom: 0; max-height: 60%; padding-bottom: env(safe-area-inset-bottom); }
-  }
-</style>
+<meta name="theme-color" content="#050908" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Tree" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon-180.png" />
+<title>Christmas tree</title>
+<link rel="stylesheet" href="/src/theme.css" />
+<link rel="stylesheet" href="/src/portal/portal.css" />
 </head>
-<body><div id="app"><div id="view"></div><div id="panel"></div></div><script type="module" src="/src/main.ts"></script></body>
+<body>
+<div id="app">
+  <main id="view"></main>
+  <header id="bar"></header>
+  <nav id="scenes" aria-label="Scenes"></nav>
+  <section id="panel" aria-label="Settings"></section>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
 </html>

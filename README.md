@@ -12,9 +12,13 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 
 > **Doom scene:** the original engine, compiled to WebAssembly, plays its own demos with the tree as the screen (same "View from" idea). Neither the engine (GPL) nor the game data is in the repo: run `bun scripts/doom/build.ts [your.wad]` (needs git and Emscripten; downloads the shareware episode by default), then copy `data/doom.wasm` and `data/doom1.wad` into the server's data dir. Until then the tree glows red.
 
-> **Clips scene:** upload videos under *Clips* in the portal and press ▶. The server shrinks them with ffmpeg to 48 rows of colour at up to 30 fps and separates the sound, which the portal plays in sync. They live in `clips/` in the data dir (about 25 MB a minute); the original isn't kept. The view settings carry over from clip to clip.
+> **Clips scene:** upload videos under *Your clips* in the portal and press ▶. The server shrinks them with ffmpeg to 48 rows of colour at up to 30 fps and separates the sound, which the portal plays in sync. They live in `clips/` in the data dir (about 25 MB a minute); the original isn't kept. The view settings carry over from clip to clip.
 
-> **Picture:** with Doom, Clips and Bad Apple the portal also shows the flat picture (top left), to compare the tree with. *LEDs* dims everything that doesn't land on one.
+> **Settings and presets:** every scene comes back the way you left it (`state.json` in the data dir), also after a restart or when Home Assistant picks it. *Presets* saves named looks per scene (`presets.json`); *Default* goes back to the built-in one, and the arrow next to a changed parameter resets just that one. The auto show uses its own variations of the defaults.
+
+> **Scene pictures:** the tiles in the scene picker are rendered by the engine. After adding a scene, run `bun scripts/thumbs.ts <scene id>` (needs ffmpeg) and commit the picture.
+
+> **Picture:** with Doom, Clips and Bad Apple the portal also shows the flat picture (top left), to compare the tree with. *LEDs only* dims everything that doesn't land on one, and *Viewer's spot* puts the 3D preview where the picture is meant to be seen from.
 
 ## Goals
 

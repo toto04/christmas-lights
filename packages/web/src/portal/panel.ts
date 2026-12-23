@@ -1,164 +1,108 @@
-// Side panel: streaming toggle, scene picker, param UI generated from ParamSpec, output settings, WLED badge.
-import type { ClientMsg, ServerState } from "@xmas/engine/protocol.ts";
-import type { OutputSettings, ParamSpec, ParamValue, SceneInfo } from "@xmas/engine/types.ts";
-import { el } from "./dom.ts";
+// Everything about the scene on show and the tree: what's on, its presets and parameters (generated from ParamSpec), output, clips, setup.
+import type { ServerState } from "@xmas/engine/protocol.ts";
+import { DEFAULT_OUTPUT, type OutputSettings, type ParamSpec, type SceneInfo } from "@xmas/engine/types.ts";
+import { type Control, control } from "./controls.ts";
+import { el, iconButton } from "./dom.ts";
+import type { Looks } from "./looks.ts";
+import type { Outbox } from "./outbox.ts";
 
-type Send = (m: ClientMsg) => void;
-
-/** Wraps fn so it fires at most every `ms`, always delivering the last call. */
-function throttle<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
-  let last = 0, timer: ReturnType<typeof setTimeout> | undefined, pending: A;
-  return (...a: A) => {
-    pending = a;
-    const wait = last + ms - performance.now();
-    if (wait <= 0) { last = performance.now(); fn(...pending); }
-    else if (!timer) timer = setTimeout(() => { timer = undefined; last = performance.now(); fn(...pending); }, wait);
-  };
-}
+const BRIGHTNESS: ParamSpec = { key: "brightness", label: "Tree brightness", type: "number", min: 0, max: 100, step: 1, default: 100 * DEFAULT_OUTPUT.brightness, unit: "%" };
+const OUTPUT: ParamSpec[] = [
+  { key: "exposure", label: "Exposure", type: "number", min: 0.1, max: 4, step: 0.05, default: DEFAULT_OUTPUT.exposure },
+  { key: "toneMap", label: "Tone mapping", type: "select", options: ["none", "reinhard", "aces"], default: DEFAULT_OUTPUT.toneMap },
+];
 
 export class Panel {
   private scenes: SceneInfo[] = [];
   private state?: ServerState;
-  private renderedScene = "";
-  private showAdvanced = false;
-  private root: HTMLElement;
-  private body = el("div", { className: "body" });
-  private badge = el("span", { className: "badge" });
-  private stream = el("input", { type: "checkbox" });
-  private sceneSel = el("select");
-  private paramBox = el("div");
-  private outBox = el("div");
-  private sendParams: (p: Record<string, ParamValue>) => void;
-  private sendOutput: (o: Partial<OutputSettings>) => void;
+  private rendered = "";
+  private online = true;
+  private title = el("h1", { textContent: "Christmas tree" });
+  private status = el("p", { id: "status", role: "status" });
+  private power = el("input", { type: "checkbox", className: "switch", title: "Show on the tree", ariaLabel: "Show on the tree" });
+  private about = el("p", { className: "muted" });
+  private params = el("section", { id: "params" });
+  private more = el("details");
+  private moreCount = el("span", { className: "count" });
+  private controls = new Map<string, Control>();
+  private brightness: Control;
+  private output: Map<string, Control>;
 
-  constructor(root: HTMLElement, private send: Send, clips: HTMLElement) {
-    this.root = root;
-    this.sendParams = throttle((params: Record<string, ParamValue>) => send({ type: "setParams", params }), 50);
-    this.sendOutput = throttle((output: Partial<OutputSettings>) => send({ type: "setOutput", output }), 50);
+  constructor(bar: HTMLElement, private root: HTMLElement, private out: Outbox, private looks: Looks, private clips: HTMLDetailsElement, sound: HTMLElement) {
+    this.power.setAttribute("role", "switch");
+    this.power.onchange = () => out.send({ type: "setStreaming", on: this.power.checked });
+    const restart = iconButton("restart", "Restart the scene from the beginning", () => out.send({ type: "restartScene" }));
+    bar.append(el("div", { className: "now" }, this.title, this.status), sound, restart, this.power);
 
-    const toggle = el("button", { textContent: "▾" });
-    toggle.onclick = () => { root.classList.toggle("collapsed"); toggle.textContent = root.classList.contains("collapsed") ? "▴" : "▾"; };
-    if (matchMedia("(max-width: 600px)").matches) { root.classList.add("collapsed"); toggle.textContent = "▴"; }
-    root.append(el("header", {}, el("h1", { textContent: "🎄 Xmas tree" }), this.badge, toggle), this.body);
-
-    this.stream.onchange = () => send({ type: "setStreaming", on: this.stream.checked });
-    this.sceneSel.onchange = () => send({ type: "setScene", id: this.sceneSel.value });
-    this.sceneSel.style.gridColumn = "2 / 3";
-    const restart = el("button", { textContent: "↻", title: "Restart the scene from the beginning, keeping its parameters" });
-    restart.onclick = () => send({ type: "restartScene" });
-    const advBtn = el("label", {}, el("input", { type: "checkbox", onchange: (e: Event) => { this.showAdvanced = (e.target as HTMLInputElement).checked; this.renderParams(); } }), " advanced");
-    this.body.append(
-      el("div", { className: "row" }, el("label", { textContent: "Streaming" }), this.stream),
-      el("div", { className: "row" }, el("label", { textContent: "Scene" }), this.sceneSel, restart),
-      el("h2", { textContent: "Parameters" }), this.paramBox, advBtn,
-      clips,
-      el("h2", { textContent: "Output" }), this.outBox,
-      el("p", {}, el("a", { href: "/calibrate.html", textContent: "Calibrate →" }), " · ", el("a", { href: "/touchup.html", textContent: "Touch up →" })),
+    this.brightness = control(BRIGHTNESS, (v) => out.setOutput({ brightness: Number(v) / 100 }));
+    this.output = new Map(OUTPUT.map((s) => [s.key, control(s, (v) => out.setOutput({ [s.key]: v } as Partial<OutputSettings>))]));
+    this.more.append(el("summary", {}, "Advanced", this.moreCount));
+    root.append(
+      el("section", {}, this.about, this.brightness.root),
+      looks.root, this.params, clips,
+      el("details", {}, el("summary", { textContent: "Colour output" }), ...[...this.output.values()].map((c) => c.root)),
+      el("nav", { className: "links", ariaLabel: "Set up the tree" },
+        el("a", { href: "/calibrate.html" }, "Calibrate", el("span", { textContent: "Find where every LED is, with a phone camera" })),
+        el("a", { href: "/touchup.html" }, "Touch up", el("span", { textContent: "Fix single LEDs that ended up in the wrong place" }))),
     );
-    this.renderOutput();
   }
 
-  setScenes(s: SceneInfo[]) {
-    this.scenes = s;
-    this.sceneSel.replaceChildren(...s.map((x) => el("option", { value: x.id, textContent: x.name })));
-  }
+  setScenes(s: SceneInfo[]) { this.scenes = s; this.rendered = ""; }
+
+  setOnline(on: boolean) { this.online = on; this.showStatus(); }
 
   setState(st: ServerState) {
     this.state = st;
-    const w = st.wled;
-    this.badge.className = "badge " + (w.reachable ? "ok" : "bad");
-    this.badge.textContent = w.reachable ? `WLED ${w.on === null ? "?" : w.on ? "on" : "off"}` : "WLED offline";
-    this.stream.checked = st.streaming;
-    this.sceneSel.value = st.sceneId;
-    if (st.sceneId !== this.renderedScene) this.renderParams();
-    else this.syncParams();
-    this.syncOutput();
+    this.power.checked = st.streaming;
+    this.showStatus();
+    const scene = this.scenes.find((s) => s.id === st.sceneId);
+    if (st.sceneId !== this.rendered) this.renderScene(scene);
+    for (const s of scene?.params ?? []) this.controls.get(s.key)?.set(st.params[s.key] ?? s.default);
+    this.count();
+    this.looks.setState(st, scene);
+    this.brightness.set(st.output.brightness * 100);
+    for (const [k, c] of this.output) c.set(st.output[k as "exposure" | "toneMap"]);
   }
 
-  private spec(): ParamSpec[] {
-    return this.scenes.find((s) => s.id === this.state?.sceneId)?.params ?? [];
+  private showStatus() {
+    const s = this.state;
+    const [text, kind] = !this.online ? ["Reconnecting to the server…", "bad"]
+      : !s ? ["Connecting…", ""]
+      : s.mode === "calibration" ? ["Paused for calibration", ""]
+      : !s.streaming ? ["Off the tree, WLED is in charge", ""]
+      : !s.wled.reachable ? ["Can't reach the lights", "bad"]
+      : s.wled.on === false ? ["The lights are switched off", ""]
+      : ["On the tree", "good"];
+    if (this.status.textContent !== text) this.status.textContent = text!; // announced only when it changes
+    this.status.className = kind!;
   }
 
-  private inputs = new Map<string, { input: HTMLInputElement | HTMLSelectElement; val?: HTMLElement; spec: ParamSpec }>();
-
-  private renderParams() {
-    if (!this.state) return;
-    this.renderedScene = this.state.sceneId;
-    this.inputs.clear();
-    this.paramBox.replaceChildren();
-    for (const p of this.spec()) {
-      if (p.type === "clip" || (p.advanced && !this.showAdvanced)) continue;
-      const row = el("div", { className: "row" }, el("label", { textContent: p.label, title: p.key }));
-      const emit = (v: ParamValue) => this.sendParams({ [p.key]: v });
-      let input: HTMLInputElement | HTMLSelectElement, val: HTMLElement | undefined;
-      if (p.type === "number") {
-        const r = el("input", { type: "range", min: String(p.min), max: String(p.max), step: String(p.step ?? (p.max - p.min) / 200) });
-        val = el("span", { className: "val" });
-        r.oninput = () => { this.showVal(r, val!, p); emit(Number(r.value)); };
-        input = r; row.append(r, val);
-      } else if (p.type === "boolean") {
-        const c = el("input", { type: "checkbox" });
-        c.onchange = () => emit(c.checked);
-        input = c; row.append(c);
-      } else if (p.type === "color") {
-        const c = el("input", { type: "color" });
-        c.oninput = () => emit(c.value);
-        input = c; row.append(c);
-      } else {
-        const s = el("select", {}, ...p.options.map((o) => el("option", { value: o, textContent: o })));
-        s.onchange = () => emit(s.value);
-        input = s; row.append(s);
-      }
-      this.inputs.set(p.key, { input, val, spec: p });
-      this.paramBox.append(row);
-    }
-    this.syncParams();
+  private renderScene(scene?: SceneInfo) {
+    this.rendered = this.state!.sceneId;
+    this.title.textContent = scene?.name ?? this.rendered;
+    this.about.textContent = scene?.description ?? "";
+    this.about.hidden = !scene?.description;
+    this.controls.clear();
+    const make = (specs: ParamSpec[]) => specs.map((p) => {
+      const c = control(p, (v) => { this.out.param(p.key, v); this.count(); });
+      this.controls.set(p.key, c);
+      return c.root;
+    });
+    const all = (scene?.params ?? []).filter((p) => p.type !== "clip"), advanced = all.filter((p) => p.advanced);
+    this.more.replaceChildren(this.more.firstElementChild!, ...make(advanced));
+    this.more.hidden = !advanced.length;
+    this.params.replaceChildren(...make(all.filter((p) => !p.advanced)), this.more);
+    this.params.hidden = !all.length;
+    // the library comes first when it's what's on
+    const on = !!scene?.params.some((p) => p.type === "clip");
+    if (on) this.looks.root.before(this.clips); else this.params.after(this.clips);
+    this.clips.open = on;
+    this.root.scrollTop = 0;
   }
 
-  private showVal(r: HTMLInputElement, val: HTMLElement, p: ParamSpec) {
-    if (p.type !== "number") return;
-    const v = Number(r.value);
-    val.textContent = `${Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)}${p.unit ? " " + p.unit : ""}`;
-  }
-
-  /** Push server values into the inputs, without fighting the user's active drag. */
-  private syncParams() {
-    const params = this.state?.params ?? {};
-    for (const [key, { input, val, spec }] of this.inputs) {
-      if (input === document.activeElement) continue;
-      const v = params[key] ?? spec.default;
-      if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = Boolean(v);
-      else input.value = String(v);
-      if (val) this.showVal(input as HTMLInputElement, val, spec);
-    }
-  }
-
-  private outInputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
-
-  private renderOutput() {
-    const slider = (key: "brightness" | "exposure", label: string, min: number, max: number) => {
-      const val = el("span", { className: "val" });
-      const r = el("input", { type: "range", min: String(min), max: String(max), step: "0.01" });
-      r.oninput = () => { val.textContent = Number(r.value).toFixed(2); this.sendOutput({ [key]: Number(r.value) }); };
-      this.outInputs.set(key, r);
-      this.outBox.append(el("div", { className: "row" }, el("label", { textContent: label }), r, val));
-    };
-    slider("brightness", "Brightness", 0, 1);
-    slider("exposure", "Exposure", 0.1, 4);
-    const tm = el("select", {}, ...["none", "reinhard", "aces"].map((o) => el("option", { value: o, textContent: o })));
-    tm.onchange = () => this.sendOutput({ toneMap: tm.value as OutputSettings["toneMap"] });
-    this.outInputs.set("toneMap", tm);
-    this.outBox.append(el("div", { className: "row" }, el("label", { textContent: "Tone map" }), tm));
-  }
-
-  private syncOutput() {
-    const out = this.state?.output;
-    if (!out) return;
-    for (const [key, input] of this.outInputs) {
-      if (input === document.activeElement) continue;
-      input.value = String(out[key as keyof OutputSettings]);
-      const val = input.parentElement?.querySelector(".val");
-      if (val) val.textContent = Number(input.value).toFixed(2);
-    }
+  /** Changes hidden in the closed "Advanced" still show. */
+  private count() {
+    const n = (this.scenes.find((s) => s.id === this.rendered)?.params ?? []).filter((p) => p.advanced && this.controls.get(p.key)?.changed()).length;
+    this.moreCount.textContent = n ? `${n} changed` : "";
   }
 }

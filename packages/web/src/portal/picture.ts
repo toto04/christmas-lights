@@ -4,17 +4,18 @@ import { coordsBounds, coordsToPositions } from "@xmas/engine/coords.ts";
 import type { ClientMsg, ServerState } from "@xmas/engine/protocol.ts";
 import { Projection, viewOf } from "@xmas/engine/scenes/projection.ts";
 import type { Coords, SceneInfo, ScenePicture } from "@xmas/engine/types.ts";
-import { el } from "./dom.ts";
+import { el, icon, store } from "./dom.ts";
 
 const KEY = "xmas.picture"; // "closed" | "open" | "leds"
 
 export class PictureBox {
   private canvas = el("canvas", { width: 1, height: 1 });
   private leds = el("canvas", { className: "leds", width: 1, height: 1 });
-  private check = el("input", { type: "checkbox" });
-  private title = el("button");
-  private root = el("div", { id: "picture", hidden: true });
+  private only = el("button", { type: "button", className: "only", title: "Show only what lands on an LED", textContent: "LEDs only" });
+  private title = el("button", { type: "button", className: "t" }, icon("down"), "Picture");
+  private root = el("div", { id: "picture", className: "floating", hidden: true });
   private open = true;
+  private holes = false;
   private coords?: Coords;
   private scenes: SceneInfo[] = [];
   private state?: ServerState;
@@ -24,14 +25,13 @@ export class PictureBox {
   private image?: ImageData;
 
   constructor(parent: HTMLElement, private send: (m: ClientMsg) => void) {
-    let saved: string | null = null;
-    try { saved = localStorage.getItem(KEY); } catch { /* private mode */ }
+    const saved = store.get(KEY);
     this.open = saved !== "closed";
-    this.check.checked = saved === "leds";
+    this.holes = saved === "leds";
     this.title.onclick = () => { this.open = !this.open; this.changed(); };
-    this.check.onchange = () => this.changed();
+    this.only.onclick = () => { this.holes = !this.holes; this.changed(); };
     this.root.append(
-      el("div", { className: "bar" }, this.title, el("label", { title: "Show only what lands on an LED" }, this.check, " LEDs")),
+      el("div", { className: "head" }, this.title, this.only),
       el("div", { className: "screen" }, this.canvas, this.leds));
     parent.append(this.root);
     document.addEventListener("visibilitychange", () => this.ask());
@@ -74,7 +74,7 @@ export class PictureBox {
   }
 
   private changed() {
-    try { localStorage.setItem(KEY, !this.open ? "closed" : this.check.checked ? "leds" : "open"); } catch { /* ignore */ }
+    store.set(KEY, !this.open ? "closed" : this.holes ? "leds" : "open");
     this.layout();
     this.ask();
     this.drawLeds();
@@ -82,14 +82,15 @@ export class PictureBox {
 
   private layout() {
     this.root.classList.toggle("closed", !this.open);
-    this.title.textContent = `${this.open ? "▾" : "▸"} Picture`;
+    this.title.ariaExpanded = String(this.open);
+    this.only.setAttribute("aria-pressed", String(this.holes));
   }
 
   /** Pictures only travel while they can be seen. The server sends none for scenes without. */
   private ask() { this.send({ type: "picture", on: this.open && !document.hidden }); }
 
   private drawLeds() {
-    const c = this.leds, on = this.open && this.check.checked && !this.root.hidden;
+    const c = this.leds, on = this.open && this.holes && !this.root.hidden;
     c.hidden = !on;
     if (!on || !this.coords || !this.state || !this.aspect) return;
     const H = 400, W = Math.round(H * this.aspect);

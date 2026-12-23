@@ -1,7 +1,7 @@
 // Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
-import { CLIPS_ID, calFrameMask, calSequence, encodePicture } from "@xmas/engine";
-import type { ClientMsg, Coords, Engine, ParamValues, ServerMsg, ServerState } from "@xmas/engine";
+import { CLIPS_ID, SceneMemory, calFrameMask, calSequence, cleanParams, encodePicture, sameLook } from "@xmas/engine";
+import type { ClientMsg, Coords, Engine, Preset, ServerMsg, ServerState } from "@xmas/engine";
 import { STEP_MS, liveFrame } from "@xmas/engine/calibration/live-code.ts";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
@@ -21,15 +21,16 @@ export interface AppOpts {
   ddp?: Pick<DdpSender, "send"> | null;
   streaming?: boolean;
   clips?: ClipLibrary;
-  /** Params the clips scene last had: they outlive it, so that the view needs setting up only once. */
-  clipParams?: ParamValues;
-  onPersist?: (s: ServerState, clipParams: ParamValues) => void;
+  /** What every scene was last set to, and the presets. */
+  memory?: SceneMemory;
+  onPersist?: (s: ServerState) => void;
+  onPresets?: (p: Preset[]) => void;
 }
 
 export function createApp(opts: AppOpts) {
   const { engine, ddp, clips } = opts;
   let coords = opts.coords;
-  let clipParams = opts.clipParams ?? {};
+  const memory = opts.memory ?? new SceneMemory(engine.scenes);
   let mode: ServerState["mode"] = "show";
   let streaming = opts.streaming ?? true;
   let wled: WledStatus = { reachable: false, on: null };
@@ -42,9 +43,11 @@ export function createApp(opts: AppOpts) {
   const listeners = new Set<(s: ServerState) => void>();
   const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
 
+  const specs = (sceneId: string) => engine.scenes.find((s) => s.id === sceneId)!.params;
+
   const getState = (): ServerState => {
     const e = engine.state;
-    return { mode, streaming, sceneId: e.sceneId, params: e.params, output: e.output, wled };
+    return { mode, streaming, sceneId: e.sceneId, params: e.params, preset: memory.base(e.sceneId), output: e.output, wled };
   };
   const server: Bun.Server<undefined> = Bun.serve<undefined>({
     port: opts.httpPort,
@@ -54,6 +57,7 @@ export function createApp(opts: AppOpts) {
         ws.subscribe("all");
         ws.send(JSON.stringify({ type: "hello", coords, scenes: sceneInfos(), state: getState() } satisfies ServerMsg));
         ws.send(JSON.stringify({ type: "media", media: media() } satisfies ServerMsg));
+        ws.send(JSON.stringify({ type: "presets", presets: memory.presets() } satisfies ServerMsg));
         if (clips) ws.send(JSON.stringify({ type: "clips", clips: clips.list() } satisfies ServerMsg));
       },
       message(ws, raw) {
@@ -89,17 +93,30 @@ export function createApp(opts: AppOpts) {
   };
   const changed = () => {
     const s = getState();
-    if (s.sceneId === CLIPS_ID) clipParams = { ...s.params };
+    memory.remember(s.sceneId, s.params);
     broadcast({ type: "state", state: s });
     sendMedia();
     for (const cb of listeners) cb(s);
-    opts.onPersist?.(s, clipParams);
+    opts.onPersist?.(s);
   };
 
-  /** The clips scene as it was last seen, with the clip asked for, else the last one, else the newest. */
+  function presetsChanged() {
+    broadcast({ type: "presets", presets: memory.presets() });
+    opts.onPresets?.(memory.presets());
+  }
+
+  /** A scene as it was last seen. */
+  function show(id: string) {
+    if (!engine.scenes.some((s) => s.id === id)) throw new Error(`no such scene ${id}`);
+    if (id === CLIPS_ID) showClips();
+    else engine.setScene(id, memory.recall(id));
+  }
+
+  /** The clips scene, with the clip asked for, else the last one, else the newest. */
   function showClips(id?: string) {
-    const clip = [id, clipParams.clip].find((c) => clips?.isReady(c)) ?? clips?.list().find((c) => c.status === "ready")?.id ?? "";
-    engine.setScene(CLIPS_ID, { ...clipParams, clip });
+    const last = memory.recall(CLIPS_ID);
+    const clip = [id, last.clip].find((c) => clips?.isReady(c)) ?? clips?.list().find((c) => c.status === "ready")?.id ?? "";
+    engine.setScene(CLIPS_ID, { ...last, clip });
   }
   if (clips) {
     clips.onChange = () => {
@@ -133,11 +150,7 @@ export function createApp(opts: AppOpts) {
     let mask: Uint8Array;
     if (calRun && m.type.startsWith("cal.")) { clearTimeout(calRun); calRun = null; }
     switch (m.type) {
-      case "setScene":
-        if (!engine.scenes.some((s) => s.id === m.id)) throw new Error(`no such scene ${m.id}`);
-        if (m.id === CLIPS_ID) showClips();
-        else engine.setScene(m.id);
-        break;
+      case "setScene": show(m.id); break;
       case "playClip":
         if (!clips?.isReady(m.id)) throw new Error(`no such clip ${m.id}`);
         showClips(m.id);
@@ -147,7 +160,31 @@ export function createApp(opts: AppOpts) {
         engine.setScene(s.sceneId, s.params);
         break;
       }
-      case "setParams": engine.setParams(m.params); break;
+      case "setParams": {
+        const { sceneId } = engine.state;
+        engine.setParams(cleanParams(specs(sceneId), m.params));
+        if (m.preset !== undefined) memory.setBase(sceneId, m.preset);
+        break;
+      }
+      case "applyPreset": {
+        const p = m.id === null ? null : memory.find(m.id);
+        if (p && p.sceneId !== engine.state.sceneId) show(p.sceneId);
+        const { sceneId } = engine.state;
+        engine.setParams(memory.look(sceneId, m.id));
+        memory.setBase(sceneId, m.id);
+        break;
+      }
+      case "savePreset": {
+        const s = engine.state;
+        // somebody else may have just switched scene
+        if (!m.params && s.sceneId !== m.sceneId) throw new Error("that scene is no longer on: nothing was saved");
+        const p = memory.save(m.sceneId, m.name, m.params ?? s.params);
+        if (s.sceneId === p.sceneId && sameLook(specs(p.sceneId), s.params, p.params)) memory.setBase(p.sceneId, p.id);
+        presetsChanged();
+        break;
+      }
+      case "renamePreset": memory.rename(m.id, m.name); presetsChanged(); break;
+      case "deletePreset": memory.remove(m.id); presetsChanged(); break;
       case "setStreaming": streaming = m.on; break;
       case "setOutput": engine.setOutput(m.output); break;
       case "input": engine.input(m); return; // high rate, no state change

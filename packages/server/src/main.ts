@@ -1,8 +1,8 @@
 // Entry point: load coords + saved state, create Engine, start HTTP/WS + render loop + WLED poll + HA bridge.
-import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader, setClipOpener, setDoomLoader } from "@xmas/engine";
-import type { Coords, OutputSettings, ParamValues, ServerState } from "@xmas/engine";
+import { CLIPS_ID, Engine, SceneMemory, parseClip, parseCoords, sampleTree, scenes, setClipLoader, setClipOpener, setDoomLoader } from "@xmas/engine";
+import type { Coords, OutputSettings, ParamValues, SavedScene, ServerState } from "@xmas/engine";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { createApp } from "./app.ts";
 import { ClipLibrary } from "./clips.ts";
@@ -11,11 +11,28 @@ import { DdpSender } from "./ddp.ts";
 import { startHaBridge } from "./ha.ts";
 import { startWledPoll } from "./wled.ts";
 
-interface SavedState { sceneId?: string; params?: ParamValues; output?: Partial<OutputSettings>; streaming?: boolean; clipParams?: ParamValues }
+interface SavedState {
+  sceneId?: string;
+  params?: ParamValues; // of that scene
+  scenes?: Record<string, SavedScene>; // every scene as it was last seen
+  output?: Partial<OutputSettings>;
+  streaming?: boolean;
+  clipParams?: ParamValues; // only in files from before `scenes`
+}
 
 async function readJson(path: string): Promise<unknown | null> {
   const f = Bun.file(path);
   return (await f.exists()) ? f.json() : null;
+}
+
+/** Through a temporary file, so that a power cut leaves the old one or the new one, never half. One write at a time per file. */
+const writes = new Map<string, Promise<unknown>>();
+function writeJson(path: string, data: unknown) {
+  const text = JSON.stringify(data, null, 2);
+  const next = (writes.get(path) ?? Promise.resolve())
+    .then(() => Bun.write(`${path}.tmp`, text)).then(() => rename(`${path}.tmp`, path))
+    .catch((e) => console.error("could not save", path, e));
+  writes.set(path, next);
 }
 
 await mkdir(config.dataDir, { recursive: true });
@@ -51,17 +68,27 @@ setClipOpener((id) => clips.open(id));
 const statePath = join(config.dataDir, "state.json");
 const saved = ((await readJson(statePath).catch(() => null)) ?? {}) as SavedState;
 
-const engine = new Engine({ coords, scenes, output: saved.output, initialScene: saved.sceneId });
-if (saved.sceneId && saved.params) {
-  try { engine.setScene(saved.sceneId, saved.params); } catch (e) { console.error("restore scene", e); }
+const presetsPath = join(config.dataDir, "presets.json");
+const presets = await readJson(presetsPath).catch(async (e) => {
+  console.error("presets.json is unreadable: kept as presets.json.bad", e);
+  await rename(presetsPath, `${presetsPath}.bad`);
+  return null;
+});
+const memory = new SceneMemory(scenes, { scenes: saved.scenes, presets });
+if (!saved.scenes) {
+  if (saved.clipParams) memory.remember(CLIPS_ID, saved.clipParams);
+  if (scenes.some((s) => s.id === saved.sceneId)) memory.remember(saved.sceneId!, saved.params ?? {});
 }
 
+const engine = new Engine({ coords, scenes, output: saved.output, initialScene: saved.sceneId });
+engine.setScene(engine.state.sceneId, memory.recall(engine.state.sceneId));
+
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
-const persist = (s: ServerState, clipParams: ParamValues) => {
+const persist = (s: ServerState) => {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    const out: SavedState = { sceneId: s.sceneId, params: s.params, output: s.output, streaming: s.streaming, clipParams };
-    Bun.write(statePath, JSON.stringify(out, null, 2)).catch((e) => console.error("save state", e));
+    const out: SavedState = { sceneId: s.sceneId, params: s.params, scenes: memory.savedScenes(), output: s.output, streaming: s.streaming };
+    writeJson(statePath, out);
   }, 500);
 };
 
@@ -70,8 +97,9 @@ const app = createApp({
   engine, coords, ddp,
   httpPort: config.httpPort, fps: config.fps, dataDir: config.dataDir, webDist: config.webDist,
   streaming: saved.streaming ?? true,
-  clips, clipParams: saved.clipParams,
+  clips, memory,
   onPersist: persist,
+  onPresets: (p) => writeJson(presetsPath, p),
 });
 if (config.wledHost) startWledPoll(config.wledHost, app.setWled);
 

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { type Coords, decodePicture } from "@xmas/engine";
+import { type ClientMsg, type Coords, Engine, type ParamSpec, type Preset, decodePicture, sampleTree } from "@xmas/engine";
 import { createApp } from "./app.ts";
 import { startWledPoll } from "./wled.ts";
 
@@ -173,6 +173,63 @@ test("flat pictures go only to the clients that asked, and stop when they say so
     await Bun.sleep(150);
     expect(got[0]).toBe(before!);
     one!.close(); two!.close();
+  } finally {
+    a.stop();
+  }
+});
+
+test("scenes keep their parameters, presets are saved, applied across scenes, updated and undone", async () => {
+  const real = sampleTree([20]);
+  const speed = (def: number): ParamSpec => ({ key: "speed", label: "Speed", type: "number", min: 0, max: 10, default: def });
+  const scene = (id: string, def: number) => ({ id, name: id, params: [speed(def)], create: () => ({ step() {}, sample() {} }) });
+  const e = new Engine({ coords: real, scenes: [scene("one", 1), scene("two", 2)] });
+  const saved: Preset[][] = [];
+  const a = createApp({ engine: e, coords: real, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", onPresets: (p) => { saved.push(p); } });
+  try {
+    let state: any, presets: Preset[] = [], error = "";
+    const ws = new WebSocket(`ws://localhost:${a.port}/ws`);
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      const m = JSON.parse(ev.data);
+      if (m.state) state = m.state;
+      if (m.type === "presets") presets = m.presets;
+      if (m.type === "error") error = m.message;
+    };
+    await new Promise((r) => (ws.onopen = r));
+    const send = async (m: ClientMsg) => { ws.send(JSON.stringify(m)); await Bun.sleep(40); };
+    const now = () => [state.sceneId, state.params.speed, state.preset];
+
+    await send({ type: "setParams", params: { speed: 5, junk: 1 } });
+    expect(state.params).toEqual({ speed: 5 });
+    await send({ type: "setScene", id: "two" });
+    expect(now()).toEqual(["two", 2, null]);
+    await send({ type: "setScene", id: "one" });
+    expect(now()).toEqual(["one", 5, null]);
+
+    await send({ type: "savePreset", sceneId: "one", name: "Fast" });
+    const id = presets[0]!.id;
+    expect(presets).toEqual([{ id, sceneId: "one", name: "Fast", params: { speed: 5 } }]);
+    expect(saved.at(-1)).toEqual(presets);
+    expect(now()).toEqual(["one", 5, id]);
+    await send({ type: "setParams", params: { speed: 6 } });
+    expect(now()).toEqual(["one", 6, id]); // changed, but still based on it
+    await send({ type: "applyPreset", id: null });
+    expect(now()).toEqual(["one", 1, null]);
+    await send({ type: "setParams", params: { speed: 6 }, preset: id }); // undo
+    expect(now()).toEqual(["one", 6, id]);
+
+    await send({ type: "setScene", id: "two" });
+    await send({ type: "applyPreset", id });
+    expect(now()).toEqual(["one", 5, id]);
+    await send({ type: "savePreset", sceneId: "two", name: "Oops" });
+    expect(error).toContain("no longer on");
+    expect(presets).toHaveLength(1);
+
+    await send({ type: "deletePreset", id });
+    expect([presets.length, state.preset]).toEqual([0, null]);
+    await send({ type: "savePreset", sceneId: "one", name: "Fast", params: { speed: 5 } }); // undo
+    expect(now()).toEqual(["one", 5, presets[0]!.id]);
+    ws.close();
   } finally {
     a.stop();
   }

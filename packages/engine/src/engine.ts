@@ -1,19 +1,14 @@
 // OWNER: T01
 import { coordsBounds, coordsToPositions } from "./coords.ts";
 import { OutputStage } from "./output.ts";
-import type { Coords, Inputs, OutputSettings, ParamSpec, ParamValues, Scene, SceneDef, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
+import { defaults } from "./presets.ts";
+import type { Coords, Inputs, OutputSettings, ParamValues, Scene, SceneDef, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
 import { DEFAULT_OUTPUT } from "./types.ts";
 
 export interface EngineState { sceneId: string; params: ParamValues; output: OutputSettings }
 
 const SMOOTH_TAU = 0.3;
 const MAX_CATCHUP = 5;
-
-function defaults(specs: ParamSpec[]): ParamValues {
-  const p: ParamValues = {};
-  for (const s of specs) p[s.key] = s.default;
-  return p;
-}
 
 /**
  * Host-agnostic runner (used by the server; usable in the browser too).

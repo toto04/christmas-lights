@@ -4,6 +4,7 @@
 // (Bytes are linear PWM: the preview must convert linear→sRGB for display.)
 // A client that asked for them with { type: "picture" } also gets the scene's flat pictures (encodePicture).
 
+import type { Preset } from "./presets.ts";
 import type { Coords, OutputSettings, ParamValues, SceneInfo, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
 
 export interface ServerState {
@@ -11,6 +12,7 @@ export interface ServerState {
   streaming: boolean; // false = server sends nothing, WLED falls back to its own effects
   sceneId: string;
   params: ParamValues; // current (target) params of the active scene
+  preset: string | null; // id of the preset the params started from (they may have moved since); null = the scene's defaults
   output: OutputSettings;
   wled: { reachable: boolean; on: boolean | null };
 }
@@ -37,13 +39,18 @@ export type ServerMsg =
   | { type: "cal.shown"; frame: number } // pattern `frame` is now on the tree (DDP sent)
   | { type: "media"; media: SceneMedia | null } // soundtrack playhead: on connect, on change, then every 0.5 s while one is on
   | { type: "clips"; clips: ClipInfo[] } // the whole library, newest first: on connect and on change
+  | { type: "presets"; presets: Preset[] } // of every scene: on connect and on change
   | { type: "error"; message: string };
 
 export type ClientMsg =
-  | { type: "setScene"; id: string } // fresh scene with its default params
+  | { type: "setScene"; id: string } // fresh scene, with the params it had when it was last on
   | { type: "playClip"; id: string } // the clips scene from the start with this clip, keeping the view it last had
   | { type: "restartScene" } // the active scene from the start, keeping its current params (Bad Apple: song from 0)
-  | { type: "setParams"; params: ParamValues } // partial, merged
+  | { type: "setParams"; params: ParamValues; preset?: string | null } // partial, merged. With preset: says which one they started from (undo)
+  | { type: "applyPreset"; id: string | null } // also switches to its scene; null = the active scene's defaults. Leaves the clip alone.
+  | { type: "savePreset"; sceneId: string; name: string; params?: ParamValues } // without params: the active scene as it is now. A name the scene already has is overwritten.
+  | { type: "renamePreset"; id: string; name: string }
+  | { type: "deletePreset"; id: string }
   | { type: "setStreaming"; on: boolean }
   | { type: "setOutput"; output: Partial<OutputSettings> }
   | { type: "picture"; on: boolean } // send this client the flat picture of projected scenes, next to the preview frames

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { DEFAULT_STRANDS, Engine, type ClipInfo, sampleTree, scenes, setClipOpener } from "@xmas/engine";
+import { DEFAULT_STRANDS, Engine, SceneMemory, type ClipInfo, sampleTree, scenes, setClipOpener } from "@xmas/engine";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -139,8 +139,8 @@ describe.skipIf(!hasFfmpeg)("conversion", () => {
     setClipOpener((id) => lib.open(id));
     const coords = sampleTree(DEFAULT_STRANDS);
     const engine = new Engine({ coords, scenes, initialScene: "clips" });
-    let saved: unknown;
-    const app = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: tmp, webDist: "/nonexistent", clips: lib, onPersist: (_s, p) => { saved = p; } });
+    const memory = new SceneMemory(scenes);
+    const app = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: tmp, webDist: "/nonexistent", clips: lib, memory });
     const url = `http://localhost:${app.port}`;
     const ws = new WebSocket(`ws://localhost:${app.port}/ws`);
     ws.binaryType = "arraybuffer";
@@ -181,7 +181,7 @@ describe.skipIf(!hasFfmpeg)("conversion", () => {
 
       send({ type: "setScene", id: "rainbow" === scenes[1]!.id ? scenes[2]!.id : scenes[1]!.id });
       await until(() => sceneId !== "clips");
-      expect(saved).toMatchObject({ clip: b, azimuth: 200 });
+      expect(memory.recall("clips")).toMatchObject({ clip: b, azimuth: 200 });
       send({ type: "setScene", id: "clips" });
       await until(() => sceneId === "clips");
       expect(params).toMatchObject({ clip: b, azimuth: 200 });
