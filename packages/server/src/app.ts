@@ -1,10 +1,11 @@
 // Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
-import { calFrameMask, calSequence } from "@xmas/engine";
-import type { ClientMsg, Coords, Engine, ServerMsg, ServerState } from "@xmas/engine";
+import { CLIPS_ID, calFrameMask, calSequence } from "@xmas/engine";
+import type { ClientMsg, Coords, Engine, ParamValues, ServerMsg, ServerState } from "@xmas/engine";
 import { STEP_MS, liveFrame } from "@xmas/engine/calibration/live-code.ts";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
+import { ClipError, type ClipLibrary, MAX_CHUNK } from "./clips.ts";
 import type { Controller } from "./controller.ts";
 import type { DdpSender } from "./ddp.ts";
 import type { WledStatus } from "./wled.ts";
@@ -19,12 +20,16 @@ export interface AppOpts {
   webDist: string;
   ddp?: Pick<DdpSender, "send"> | null;
   streaming?: boolean;
-  onPersist?: (s: ServerState) => void;
+  clips?: ClipLibrary;
+  /** Params the clips scene last had: they outlive it, so that the view needs setting up only once. */
+  clipParams?: ParamValues;
+  onPersist?: (s: ServerState, clipParams: ParamValues) => void;
 }
 
 export function createApp(opts: AppOpts) {
-  const { engine, ddp } = opts;
+  const { engine, ddp, clips } = opts;
   let coords = opts.coords;
+  let clipParams = opts.clipParams ?? {};
   let mode: ServerState["mode"] = "show";
   let streaming = opts.streaming ?? true;
   let wled: WledStatus = { reachable: false, on: null };
@@ -48,6 +53,7 @@ export function createApp(opts: AppOpts) {
         ws.subscribe("all");
         ws.send(JSON.stringify({ type: "hello", coords, scenes: sceneInfos(), state: getState() } satisfies ServerMsg));
         ws.send(JSON.stringify({ type: "media", media: media() } satisfies ServerMsg));
+        if (clips) ws.send(JSON.stringify({ type: "clips", clips: clips.list() } satisfies ServerMsg));
       },
       message(ws, raw) {
         try {
@@ -77,11 +83,29 @@ export function createApp(opts: AppOpts) {
   };
   const changed = () => {
     const s = getState();
+    if (s.sceneId === CLIPS_ID) clipParams = { ...s.params };
     broadcast({ type: "state", state: s });
     sendMedia();
     for (const cb of listeners) cb(s);
-    opts.onPersist?.(s);
+    opts.onPersist?.(s, clipParams);
   };
+
+  /** The clips scene as it was last seen, with the clip asked for, else the last one, else the newest. */
+  function showClips(id?: string) {
+    const clip = [id, clipParams.clip].find((c) => clips?.isReady(c)) ?? clips?.list().find((c) => c.status === "ready")?.id ?? "";
+    engine.setScene(CLIPS_ID, { ...clipParams, clip });
+  }
+  if (clips) {
+    clips.onChange = () => {
+      broadcast({ type: "clips", clips: clips.list() });
+      // the clip on show was deleted, or the test card can make way for the first upload
+      const s = engine.state;
+      if (s.sceneId === CLIPS_ID && !clips.isReady(s.params.clip) && (s.params.clip || clips.list().some((c) => c.status === "ready"))) {
+        showClips();
+        changed();
+      }
+    };
+  }
 
   function wledOff() {
     return wled.on === false; // last known value, also while WLED is unreachable
@@ -105,7 +129,12 @@ export function createApp(opts: AppOpts) {
     switch (m.type) {
       case "setScene":
         if (!engine.scenes.some((s) => s.id === m.id)) throw new Error(`no such scene ${m.id}`);
-        engine.setScene(m.id);
+        if (m.id === CLIPS_ID) showClips();
+        else engine.setScene(m.id);
+        break;
+      case "playClip":
+        if (!clips?.isReady(m.id)) throw new Error(`no such clip ${m.id}`);
+        showClips(m.id);
         break;
       case "restartScene": {
         const s = engine.state;
@@ -186,16 +215,32 @@ export function createApp(opts: AppOpts) {
         return Response.json(getState());
       }
       if (p.startsWith("/api/audio/")) return await serveAudio(req, p.slice("/api/audio/".length));
+      if (clips && p === "/api/clips" && req.method === "GET") return Response.json(clips.list());
+      if (clips && p === "/api/clips" && req.method === "POST") {
+        const { name, size } = (await req.json()) as { name: unknown; size: unknown };
+        return Response.json(await clips.create(name, size));
+      }
+      const clipId = /^\/api\/clips\/([0-9a-f]{8})$/.exec(p)?.[1];
+      if (clips && clipId && req.method === "PUT") {
+        if (Number(req.headers.get("content-length") ?? 0) > MAX_CHUNK) return new Response("too large", { status: 413 });
+        await clips.append(clipId, Number(url.searchParams.get("offset") ?? NaN), await req.bytes());
+        return Response.json({ ok: true });
+      }
+      if (clips && clipId && req.method === "DELETE") {
+        await clips.remove(clipId);
+        return Response.json({ ok: true });
+      }
       if (p.startsWith("/api/")) return new Response("not found", { status: 404 });
     } catch (e) {
-      return Response.json({ error: String(e instanceof Error ? e.message : e) }, { status: 400 });
+      return Response.json({ error: String(e instanceof Error ? e.message : e) }, { status: e instanceof ClipError ? e.status : 400 });
     }
     return serveStatic(p);
   }
 
-  /** data/<name>.m4a with byte ranges: Safari won't play media from a server that ignores them. */
+  /** data/<name>.m4a, or clip-<id> from the library. With byte ranges: Safari won't play media from a server that ignores them. */
   async function serveAudio(req: Request, name: string): Promise<Response> {
-    const file = Bun.file(join(opts.dataDir, `${name}.m4a`));
+    const clip = /^clip-([0-9a-f]{8})$/.exec(name)?.[1];
+    const file = Bun.file((clip && clips?.audioPath(clip)) || join(opts.dataDir, `${name}.m4a`));
     if (!/^[a-z0-9-]+$/.test(name) || !(await file.exists())) return new Response("not found", { status: 404 });
     const size = file.size;
     const headers = { "content-type": "audio/mp4", "accept-ranges": "bytes", "cache-control": "max-age=3600" };
@@ -268,6 +313,7 @@ export function createApp(opts: AppOpts) {
     stop() {
       clearInterval(timer);
       if (calRun) clearTimeout(calRun);
+      clips?.stop();
       server.stop(true);
     },
   };

@@ -1,4 +1,4 @@
-// Shows a flat picture on the tree so that it reads from one viewpoint (Bad Apple, Doom).
+// Shows a flat picture on the tree so that it reads from one viewpoint (Bad Apple, Doom, clips).
 //
 // Every LED is projected through a pinhole at the viewer's eye onto the picture plane, and the picture is
 // sampled there with a box the size of one LED's share of it (a summed-area table, so edges
@@ -7,7 +7,7 @@
 //
 // Azimuth 0° is the +x axis, which the calibration points at the first camera it registered.
 
-import type { ParamSpec, SceneContext } from "../types.ts";
+import type { ParamSpec, ParamValues, SceneContext } from "../types.ts";
 
 /** Shorthand for a number parameter. */
 export const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}): ParamSpec =>
@@ -138,5 +138,71 @@ export class BoxSampler {
   box(x: number, y: number, r: number): number {
     const sum = this.at(x + r, y + r) - this.at(x - r, y + r) - this.at(x + r, y - r) + this.at(x - r, y - r);
     return Math.max(0, sum / (4 * r * r));
+  }
+}
+
+// ---------- parameters every projected scene has ----------
+
+/** Where the viewer stands and how the picture fits the tree. */
+export const viewParams = (zoom = 1): ParamSpec[] => [
+  num("azimuth", "View from", 0, 360, 45, 1, { unit: "°" }),
+  num("elevation", "View height", -20, 60, 10, 1, { unit: "°" }),
+  num("zoom", "Zoom", 0.5, 2, zoom, 0.05),
+  num("far_side", "Far side", 0, 1, 1, 0.05),
+  num("distance", "Viewing distance", 1.5, 20, 4.8, 0.1, { advanced: true }),
+  num("lift", "Picture height", -0.5, 0.5, 0, 0.01, { advanced: true }),
+];
+
+export const viewOf = (p: ParamValues): View => ({
+  az: p.azimuth as number, el: p.elevation as number, dist: p.distance as number,
+  zoom: p.zoom as number, lift: p.lift as number, far: p.far_side as number,
+});
+
+// ---------- colour pictures ----------
+
+/** A picture in linear light, one w × h plane per channel, row 0 at the top. */
+export type Picture = [Float32Array, Float32Array, Float32Array];
+export const newPicture = (w: number, h: number): Picture => [new Float32Array(w * h), new Float32Array(w * h), new Float32Array(w * h)];
+
+export const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** Reads colour pictures at the LEDs of a projection. */
+export class ColourSampler {
+  /** Linear RGB per LED, as in the picture: not weighted for the far side. */
+  readonly rgb: Float32Array;
+  private boxes: BoxSampler[];
+  private mix: Float32Array;
+
+  /** rowScale: picture rows per projection row, for pictures whose pixels aren't square. */
+  constructor(private proj: Projection, w: number, h: number, private rowScale = 1) {
+    this.rgb = new Float32Array(3 * proj.n);
+    this.boxes = [0, 1, 2].map(() => new BoxSampler(w, h));
+    this.mix = new Float32Array(w * h);
+  }
+
+  /** Blend of two pictures, t = 0..1 from a to b. */
+  read(a: Picture, b: Picture, t: number): void {
+    const { mix, rgb, rowScale } = this;
+    const { n, px, py, weight, radius } = this.proj;
+    for (let ch = 0; ch < 3; ch++) {
+      const pa = a[ch]!, pb = b[ch]!, box = this.boxes[ch]!;
+      for (let k = 0; k < mix.length; k++) mix[k] = pa[k]! + (pb[k]! - pa[k]!) * t;
+      box.build(mix);
+      for (let i = 0; i < n; i++) rgb[3 * i + ch] = weight[i]! > 0 ? box.box(px[i]!, py[i]! * rowScale, radius) : 0;
+    }
+  }
+
+  /** Final colours. Contrast pivots on a luminance (after gain), which it leaves alone. */
+  grade(out: Float32Array, g: { gain: number; boost: number; saturation: number; contrast: number; pivot: number }): void {
+    const { rgb } = this;
+    const { n, weight } = this.proj;
+    for (let i = 0; i < n; i++) {
+      const r = rgb[3 * i]! * g.gain, gr = rgb[3 * i + 1]! * g.gain, b = rgb[3 * i + 2]! * g.gain;
+      const l = luma(r, gr, b);
+      const k = l > 1e-6 ? Math.pow(l / g.pivot, g.contrast - 1) * weight[i]! * g.boost : 0;
+      out[3 * i] = Math.max(0, l + (r - l) * g.saturation) * k;
+      out[3 * i + 1] = Math.max(0, l + (gr - l) * g.saturation) * k;
+      out[3 * i + 2] = Math.max(0, l + (b - l) * g.saturation) * k;
+    }
   }
 }

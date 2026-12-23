@@ -5,7 +5,7 @@
 
 import { hexToLinear } from "../../color/util.ts";
 import type { Rgb, SceneDef } from "../../types.ts";
-import { BoxSampler, Projection, num } from "../projection.ts";
+import { BoxSampler, Projection, num, viewOf } from "../projection.ts";
 import { type Clip, loadClip } from "./clip.ts";
 
 export { encodeClip, parseClip, placeholderClip, setClipLoader, type Clip } from "./clip.ts";
@@ -50,10 +50,7 @@ export const badAppleScene: SceneDef = {
 
     return {
       step(dt, params) {
-        proj.update({
-          az: params.azimuth as number, el: params.elevation as number, dist: params.distance as number,
-          zoom: params.zoom as number, lift: params.lift as number, far: params.far_side as number,
-        });
+        proj.update(viewOf(params));
         invert = params.invert as boolean;
         const lh = params.light_color as string, dh = params.dark_color as string;
         if (lh !== lightHex) { lightHex = lh; light = hexToLinear(lh); }

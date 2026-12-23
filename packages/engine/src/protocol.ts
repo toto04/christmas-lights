@@ -14,16 +14,33 @@ export interface ServerState {
   wled: { reachable: boolean; on: boolean | null };
 }
 
+/** A video in the clip library (data/clips/<id>/). */
+export interface ClipInfo {
+  id: string;
+  name: string;
+  status: "uploading" | "queued" | "converting" | "ready" | "failed";
+  /** 0..1 while uploading or converting. */
+  progress: number;
+  /** Why it failed. */
+  error?: string;
+  /** Known once ready. */
+  duration?: number; // seconds
+  bytes?: number; // on disk
+  audio?: boolean;
+}
+
 export type ServerMsg =
   | { type: "hello"; coords: Coords; scenes: SceneInfo[]; state: ServerState }
   | { type: "state"; state: ServerState }
   | { type: "coords"; coords: Coords } // after a new calibration is saved
   | { type: "cal.shown"; frame: number } // pattern `frame` is now on the tree (DDP sent)
   | { type: "media"; media: SceneMedia | null } // soundtrack playhead: on connect, on change, then every 0.5 s while one is on
+  | { type: "clips"; clips: ClipInfo[] } // the whole library, newest first: on connect and on change
   | { type: "error"; message: string };
 
 export type ClientMsg =
   | { type: "setScene"; id: string } // fresh scene with its default params
+  | { type: "playClip"; id: string } // the clips scene from the start with this clip, keeping the view it last had
   | { type: "restartScene" } // the active scene from the start, keeping its current params (Bad Apple: song from 0)
   | { type: "setParams"; params: ParamValues } // partial, merged
   | { type: "setStreaming"; on: boolean }
@@ -44,6 +61,10 @@ export type ClientMsg =
 //   GET  /api/state         -> ServerState
 //   POST /api/scene         <- { id }
 //   POST /api/streaming     <- { on }
-//   GET  /api/audio/<name>  -> data/<name>.m4a (range requests), the soundtrack named by SceneMedia.audio
+//   GET  /api/audio/<name>  -> the soundtrack named by SceneMedia.audio (range requests)
+//   GET  /api/clips         -> ClipInfo[]
+//   POST /api/clips         <- { name, size }: starts an upload -> ClipInfo
+//   PUT  /api/clips/<id>?offset=<n>  <- the file's bytes from n on, in order, up to 8 MB a request. After the last one the server converts it.
+//   DELETE /api/clips/<id>  -> cancels or removes it
 //   GET  /ws                -> WebSocket
 //   everything else         -> static files from packages/web/dist

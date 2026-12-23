@@ -2,6 +2,7 @@
 import type { SceneDef } from "../types.ts";
 import { makeAutoShow } from "./auto/index.ts";
 import { badAppleScenes } from "./bad-apple/index.ts";
+import { clipScenes } from "./clips/index.ts";
 import { doomScenes } from "./doom/index.ts";
 import { fireScene } from "./fire/index.ts";
 import { smokeScene } from "./fire/smoke.ts";
@@ -17,5 +18,5 @@ const pool: SceneDef[] = [
   fireScene, ...snowScenes, ...stormScenes, ...fireworksScenes, ...liquidScenes, ...reactionScenes, ...proceduralScenes,
 ];
 
-/** The first scene is the default when nothing is saved: the auto show. Bad Apple and Doom stay out of it: they want a viewer in one spot, for minutes. */
-export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene, ...badAppleScenes, ...doomScenes];
+/** The first scene is the default when nothing is saved: the auto show. Clips, Bad Apple and Doom stay out of it: they want a viewer in one spot, for minutes. */
+export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene, ...clipScenes, ...badAppleScenes, ...doomScenes];

@@ -24,6 +24,14 @@
   .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #444; }
   .badge.ok { background: #1f6b3a; } .badge.bad { background: #8a2b2b; }
   a { color: #8ab4ff; }
+  #panel button:disabled { opacity: .35; }
+  .clip { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin: 6px 0; padding: 4px; border-radius: 6px; }
+  .clip.on { background: rgba(138,180,255,.15); }
+  .clip .what { min-width: 0; }
+  .clip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip .info { font-size: 12px; opacity: .65; }
+  .clip.failed .info, #clips .err { color: #ff9b9b; opacity: 1; font-size: 12px; }
+  .clip progress { width: 100%; height: 6px; }
   #sound { position: absolute; left: 12px; top: 12px; background: rgba(15,17,24,.88); color: #ddd; border: 0; border-radius: 6px;
     padding: 8px 12px; font: inherit; backdrop-filter: blur(6px); }
   @media (max-width: 600px) {

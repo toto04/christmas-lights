@@ -1,14 +1,9 @@
 // Side panel: streaming toggle, scene picker, param UI generated from ParamSpec, output settings, WLED badge.
 import type { ClientMsg, ServerState } from "@xmas/engine/protocol.ts";
 import type { OutputSettings, ParamSpec, ParamValue, SceneInfo } from "@xmas/engine/types.ts";
+import { el } from "./dom.ts";
 
 type Send = (m: ClientMsg) => void;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...kids);
-  return e;
-}
 
 /** Wraps fn so it fires at most every `ms`, always delivering the last call. */
 function throttle<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
@@ -36,7 +31,7 @@ export class Panel {
   private sendParams: (p: Record<string, ParamValue>) => void;
   private sendOutput: (o: Partial<OutputSettings>) => void;
 
-  constructor(root: HTMLElement, private send: Send) {
+  constructor(root: HTMLElement, private send: Send, clips: HTMLElement) {
     this.root = root;
     this.sendParams = throttle((params: Record<string, ParamValue>) => send({ type: "setParams", params }), 50);
     this.sendOutput = throttle((output: Partial<OutputSettings>) => send({ type: "setOutput", output }), 50);
@@ -56,6 +51,7 @@ export class Panel {
       el("div", { className: "row" }, el("label", { textContent: "Streaming" }), this.stream),
       el("div", { className: "row" }, el("label", { textContent: "Scene" }), this.sceneSel, restart),
       el("h2", { textContent: "Parameters" }), this.paramBox, advBtn,
+      clips,
       el("h2", { textContent: "Output" }), this.outBox,
       el("p", {}, el("a", { href: "/calibrate.html", textContent: "Calibrate →" }), " · ", el("a", { href: "/touchup.html", textContent: "Touch up →" })),
     );
@@ -91,7 +87,7 @@ export class Panel {
     this.inputs.clear();
     this.paramBox.replaceChildren();
     for (const p of this.spec()) {
-      if (p.advanced && !this.showAdvanced) continue;
+      if (p.type === "clip" || (p.advanced && !this.showAdvanced)) continue;
       const row = el("div", { className: "row" }, el("label", { textContent: p.label, title: p.key }));
       const emit = (v: ParamValue) => this.sendParams({ [p.key]: v });
       let input: HTMLInputElement | HTMLSelectElement, val: HTMLElement | undefined;

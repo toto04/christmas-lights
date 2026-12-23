@@ -37,7 +37,8 @@ export type ParamSpec =
   | (ParamBase & { type: "number"; min: number; max: number; step?: number; default: number; unit?: string })
   | (ParamBase & { type: "boolean"; default: boolean })
   | (ParamBase & { type: "color"; default: string }) // sRGB hex "#rrggbb"; convert with hexToLinear()
-  | (ParamBase & { type: "select"; options: string[]; default: string });
+  | (ParamBase & { type: "select"; options: string[]; default: string })
+  | (ParamBase & { type: "clip"; default: string }); // id in the clip library; picked there, not in the parameter list
 
 export type ParamValue = number | boolean | string;
 export type ParamValues = Record<string, ParamValue>;
@@ -65,7 +66,7 @@ export interface SceneContext {
 
 /** A soundtrack the browser plays in step with the scene. */
 export interface SceneMedia {
-  /** Name of the audio file in the server's data dir (data/<audio>.m4a), served at /api/audio/<audio>. */
+  /** Name of the soundtrack, served at /api/audio/<audio>: data/<audio>.m4a, or clip-<id> for one in the clip library. */
   audio: string;
   /** Playhead in seconds, and how fast it advances per real second. */
   time: number;

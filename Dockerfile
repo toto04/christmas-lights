@@ -19,6 +19,9 @@ ENV NODE_ENV=production \
     DATA_DIR=/data
 WORKDIR /app
 
+# Converts the clips uploaded from the portal.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
 # Production deps only (the server imports engine + mqtt; web devDeps are not needed at runtime).
 COPY package.json bun.lock ./
 COPY packages/engine/package.json packages/engine/

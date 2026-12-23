@@ -1,16 +1,17 @@
 // Entry point: load coords + saved state, create Engine, start HTTP/WS + render loop + WLED poll + HA bridge.
-import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader, setDoomLoader } from "@xmas/engine";
+import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader, setClipOpener, setDoomLoader } from "@xmas/engine";
 import type { Coords, OutputSettings, ParamValues, ServerState } from "@xmas/engine";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createApp } from "./app.ts";
+import { ClipLibrary } from "./clips.ts";
 import { config } from "./config.ts";
 import { DdpSender } from "./ddp.ts";
 import { startHaBridge } from "./ha.ts";
 import { startWledPoll } from "./wled.ts";
 
-interface SavedState { sceneId?: string; params?: ParamValues; output?: Partial<OutputSettings>; streaming?: boolean }
+interface SavedState { sceneId?: string; params?: ParamValues; output?: Partial<OutputSettings>; streaming?: boolean; clipParams?: ParamValues }
 
 async function readJson(path: string): Promise<unknown | null> {
   const f = Bun.file(path);
@@ -43,6 +44,10 @@ const doomFile = (name: string) => join(config.dataDir, name);
 setDoomLoader(() => existsSync(doomFile("doom.wasm")) && existsSync(doomFile("doom1.wad"))
   ? { wasm: readFileSync(doomFile("doom.wasm")), wad: readFileSync(doomFile("doom1.wad")) } : null);
 
+// Clips: videos uploaded from the portal.
+const clips = new ClipLibrary(join(config.dataDir, "clips"));
+setClipOpener((id) => clips.open(id));
+
 const statePath = join(config.dataDir, "state.json");
 const saved = ((await readJson(statePath).catch(() => null)) ?? {}) as SavedState;
 
@@ -52,10 +57,10 @@ if (saved.sceneId && saved.params) {
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
-const persist = (s: ServerState) => {
+const persist = (s: ServerState, clipParams: ParamValues) => {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    const out: SavedState = { sceneId: s.sceneId, params: s.params, output: s.output, streaming: s.streaming };
+    const out: SavedState = { sceneId: s.sceneId, params: s.params, output: s.output, streaming: s.streaming, clipParams };
     Bun.write(statePath, JSON.stringify(out, null, 2)).catch((e) => console.error("save state", e));
   }, 500);
 };
@@ -65,6 +70,7 @@ const app = createApp({
   engine, coords, ddp,
   httpPort: config.httpPort, fps: config.fps, dataDir: config.dataDir, webDist: config.webDist,
   streaming: saved.streaming ?? true,
+  clips, clipParams: saved.clipParams,
   onPersist: persist,
 });
 if (config.wledHost) startWledPoll(config.wledHost, app.setWled);

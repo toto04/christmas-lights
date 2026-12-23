@@ -10,6 +10,7 @@ bun run build
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude node_modules --exclude data -cz \
   package.json bun.lock deploy/xmas.service packages |
   ssh "$HOST" "pct exec $CT -- bash -ec '
+    command -v ffmpeg >/dev/null || { apt-get update -qq </dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg </dev/null >/dev/null; } # clips; stdin is the tarball
     rm -rf /opt/xmas.new && mkdir -p /opt/xmas.new /var/lib/xmas && tar xz --no-same-owner -C /opt/xmas.new
     cd /opt/xmas.new && /usr/local/bin/bun install --frozen-lockfile --production
     install -m644 deploy/xmas.service /etc/systemd/system/xmas.service

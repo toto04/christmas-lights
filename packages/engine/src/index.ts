@@ -8,3 +8,4 @@ export * from "./calibration/patterns.ts";
 export { scenes } from "./scenes/index.ts";
 export { setClipLoader, parseClip, encodeClip, type Clip } from "./scenes/bad-apple/clip.ts";
 export { setDoomLoader, type DoomFiles } from "./scenes/doom/wasm.ts";
+export { CLIPS_ID, setClipOpener, type ClipVideo } from "./scenes/clips/index.ts";

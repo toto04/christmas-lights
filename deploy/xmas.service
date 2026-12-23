@@ -9,6 +9,8 @@ EnvironmentFile=/etc/xmas.env
 ExecStart=/usr/local/bin/bun packages/server/src/main.ts
 Restart=always
 RestartSec=3
+# a clip conversion that runs out of memory must not take the lights down with it
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
