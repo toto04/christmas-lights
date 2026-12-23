@@ -217,13 +217,13 @@ export class ClipLibrary {
     // HDR (what iPhones record by default) looks flat if its numbers are taken for ordinary ones
     const hdr = v.color_transfer === "arib-std-b67" || v.color_transfer === "smpte2084";
     const tonemap = hdr && (this.canTonemap ??= / zscale /.test((await run(["ffmpeg", "-hide_banner", "-filters"])).out))
-      ? ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p" : "";
+      ? `,setparams=color_primaries=bt2020:color_trc=${v.color_transfer}:colorspace=bt2020nc:range=tv,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p` : "";
     const filter = `fps=${fps}:start_time=0,scale=w='clip(2*round(${HEIGHT / 2}*dar),${MIN_W},${MAX_W})':h=${HEIGHT}:flags=area,setsar=1${tonemap}`;
     const polite = [...(Bun.which("choom") ? ["choom", "-n", "1000", "--"] : []), "nice", "-n", "19"];
     const p = x.proc = Bun.spawn([...polite, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1",
       // at this size nobody misses the deblocking filter, and it is a good part of the decoding time
       ...only, "-skip_loop_filter", "all", "-threads", "2", "-i", input,
-      "-map", "0:V:0", "-vf", filter, "-c:v", "ppm", "-f", "image2pipe", video,
+      "-map", "0:V:0", "-vf", filter, "-pix_fmt", "rgb24", "-c:v", "ppm", "-f", "image2pipe", video,
       ...(hasAudio ? ["-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", audioFile] : []),
     ], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const stderr = new Response(p.stderr).text();
@@ -242,7 +242,7 @@ export class ClipLibrary {
     readSync(fd, head, 0, 32, 0);
     closeSync(fd);
     const h = /^P6\n(\d+) (\d+)\n255\n/.exec(String.fromCharCode(...head));
-    if (!h) throw new Error("the video has no frames");
+    if (!h) throw new Error(`no frames came out: ${reason(await stderr) || "the video is empty"}`);
     const width = Number(h[1]), height = Number(h[2]), header = h[0].length, size = statSync(video).size;
     const audio = hasAudio && existsSync(audioFile);
     return {

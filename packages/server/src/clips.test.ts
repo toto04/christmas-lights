@@ -98,6 +98,16 @@ describe.skipIf(!hasFfmpeg)("conversion", () => {
     expect(lib.audioPath(p)).toBeNull();
   });
 
+  test("10-bit HDR, as iPhones record", async () => {
+    const hdr = make("hdr.mp4", "-f", "lavfi", "-i", picture, ...h264.slice(0, -1), "yuv420p10le",
+      "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc");
+    const p = await add(lib, "hdr", hdr);
+    expect(await done(lib, p)).toMatchObject({ status: "ready" });
+    const [l, r] = halves(lib, p, 5);
+    expect(l![0]).toBeGreaterThan(2 * l![2]!);
+    expect(r![2]).toBeGreaterThan(2 * r![0]!);
+  });
+
   test("files that aren't videos fail with a reason, and leave nothing big behind", async () => {
     const junk = await done(lib, await add(lib, "junk", new Uint8Array(5000).fill(7)));
     expect(junk.status).toBe("failed");
