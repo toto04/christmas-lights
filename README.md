@@ -10,6 +10,8 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 
 > **Bad Apple scene:** projection-maps the video so it reads from one direction ("View from" 0° = +x, where calibration started). The video isn't in the repo: run `bun scripts/bad-apple.ts <video file or URL>` (needs ffmpeg, plus yt-dlp for a URL), then copy `data/bad-apple.xmv.gz` into the server's data dir (`/var/lib/xmas` on Farore). Until then a placeholder apple plays.
 
+> **Doom scene:** the original engine, compiled to WebAssembly, plays its own demos with the tree as the screen (same "View from" idea). Neither the engine (GPL) nor the game data is in the repo: run `bun scripts/doom/build.ts [your.wad]` (needs git and Emscripten; downloads the shareware episode by default), then copy `data/doom.wasm` and `data/doom1.wad` into the server's data dir. Until then the tree glows red.
+
 ## Goals
 
 - **Effortless mapping.** Calibration should feel like a polished one-stop flow: open a web page on the phone, walk around the tree, done. Complexity behind the scenes is welcome (this is partly a "flex" project). Friction for the user is not.

@@ -1,5 +1,5 @@
 // Entry point: load coords + saved state, create Engine, start HTTP/WS + render loop + WLED poll + HA bridge.
-import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader } from "@xmas/engine";
+import { Engine, parseClip, parseCoords, sampleTree, scenes, setClipLoader, setDoomLoader } from "@xmas/engine";
 import type { Coords, OutputSettings, ParamValues, ServerState } from "@xmas/engine";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -37,6 +37,11 @@ setClipLoader(() => {
   if (existsSync(join(config.dataDir, "bad-apple.m4a"))) clip.audio = "bad-apple";
   return clip;
 });
+
+// Doom: the engine and its WAD, from scripts/doom/build.ts.
+const doomFile = (name: string) => join(config.dataDir, name);
+setDoomLoader(() => existsSync(doomFile("doom.wasm")) && existsSync(doomFile("doom1.wad"))
+  ? { wasm: readFileSync(doomFile("doom.wasm")), wad: readFileSync(doomFile("doom1.wad")) } : null);
 
 const statePath = join(config.dataDir, "state.json");
 const saved = ((await readJson(statePath).catch(() => null)) ?? {}) as SavedState;

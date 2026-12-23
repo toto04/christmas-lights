@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { coordsBounds, coordsToPositions, sampleTree } from "../../coords.ts";
 import { Engine } from "../../engine.ts";
 import { DEFAULT_STRANDS, type ParamValues, type SceneContext } from "../../types.ts";
-import { BoxSampler, badAppleScene, encodeClip, parseClip, setClipLoader } from "./index.ts";
+import { BoxSampler } from "../projection.ts";
+import { badAppleScene, encodeClip, parseClip, setClipLoader } from "./index.ts";
 
 const coords = sampleTree(DEFAULT_STRANDS);
 const ctx: SceneContext = {
