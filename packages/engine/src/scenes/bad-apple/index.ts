@@ -5,7 +5,7 @@
 
 import { hexToLinear } from "../../color/util.ts";
 import type { Rgb, SceneDef } from "../../types.ts";
-import { BoxSampler, Projection, num, viewOf } from "../projection.ts";
+import { BoxSampler, PictureOut, Projection, num, viewOf } from "../projection.ts";
 import { type Clip, loadClip } from "./clip.ts";
 
 export { encodeClip, parseClip, placeholderClip, setClipLoader, type Clip } from "./clip.ts";
@@ -20,6 +20,7 @@ export const badAppleScene: SceneDef = {
     "Projection mapping: the Bad Apple!! shadow-art video, drawn so it reads as a flat picture from one spot. " +
     "Set the direction you're watching from (0° = +x, where calibration started). Run scripts/bad-apple.ts once to install the video; until then a placeholder apple bounces. " +
     "The portal plays the song in sync (🔊 button, top left).",
+  projected: true,
   params: [
     num("azimuth", "View from", 0, 360, 45, 1, { unit: "°" }),
     num("elevation", "View height", -20, 60, 10, 1, { unit: "°" }),
@@ -40,6 +41,7 @@ export const badAppleScene: SceneDef = {
     // the two frames either side of the playhead; the old "next" becomes "this" as playback walks forward
     let fa = new Float32Array(size), fb = new Float32Array(size), faK = -1, fbK = -1;
     const mix = new Float32Array(size);
+    const flat = new PictureOut(clip.width, clip.height);
     let t = 0; // clip time, seconds
     const duration = clip.frames / clip.fps;
     let invert = false;
@@ -89,6 +91,7 @@ export const badAppleScene: SceneDef = {
           out[3 * i + 2] = dark[2] * d + (light[2] - dark[2]) * v;
         }
       },
+      picture: () => flat.write([mix, mix, mix], light.map((l, ch) => l - dark[ch]!), dark),
       media: () => (clip.audio ? { audio: clip.audio, time: Math.min(t, duration), rate: speed, playing: t < duration } : null),
     };
   },

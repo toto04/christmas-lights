@@ -1,7 +1,7 @@
 // OWNER: T01
 import { coordsBounds, coordsToPositions } from "./coords.ts";
 import { OutputStage } from "./output.ts";
-import type { Coords, Inputs, OutputSettings, ParamSpec, ParamValues, Scene, SceneDef, SceneMedia, Vec3 } from "./types.ts";
+import type { Coords, Inputs, OutputSettings, ParamSpec, ParamValues, Scene, SceneDef, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
 import { DEFAULT_OUTPUT } from "./types.ts";
 
 export interface EngineState { sceneId: string; params: ParamValues; output: OutputSettings }
@@ -164,6 +164,16 @@ export class Engine {
     if (this.failed || !this.scene?.media) return null;
     try {
       return this.scene.media();
+    } catch {
+      return null;
+    }
+  }
+
+  /** The flat picture the active scene is projecting, if it has one. */
+  picture(): ScenePicture | null {
+    if (this.failed || !this.scene?.picture) return null;
+    try {
+      return this.scene.picture();
     } catch {
       return null;
     }

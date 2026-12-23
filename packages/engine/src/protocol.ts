@@ -2,8 +2,9 @@
 // Text messages are JSON of the types below. Binary messages server→client are
 // preview frames: Uint8Array of length 3 * led_count, the exact RGB bytes sent to WLED.
 // (Bytes are linear PWM: the preview must convert linear→sRGB for display.)
+// A client that asked for them with { type: "picture" } also gets the scene's flat pictures (encodePicture).
 
-import type { Coords, OutputSettings, ParamValues, SceneInfo, SceneMedia, Vec3 } from "./types.ts";
+import type { Coords, OutputSettings, ParamValues, SceneInfo, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
 
 export interface ServerState {
   mode: "show" | "calibration";
@@ -45,6 +46,7 @@ export type ClientMsg =
   | { type: "setParams"; params: ParamValues } // partial, merged
   | { type: "setStreaming"; on: boolean }
   | { type: "setOutput"; output: Partial<OutputSettings> }
+  | { type: "picture"; on: boolean } // send this client the flat picture of projected scenes, next to the preview frames
   | { type: "input"; gravity?: Vec3; mic?: number; tap?: Vec3 } // stretch
   // Calibration (see calibration/patterns.ts for the frame sequence)
   | { type: "cal.start"; level: number } // enter calibration mode, all LEDs off; level 0..255 for lit LEDs
@@ -68,3 +70,27 @@ export type ClientMsg =
 //   DELETE /api/clips/<id>  -> cancels or removes it
 //   GET  /ws                -> WebSocket
 //   everything else         -> static files from packages/web/dist
+
+const PICTURE_MAGIC = 0x54434950; // "PICT"
+const PICTURE_HEADER = 12;
+
+/** "PICT", u16 width, u16 height, f32 aspect (little-endian), then the RGB bytes. */
+export function encodePicture(p: ScenePicture): Uint8Array {
+  const out = new Uint8Array(PICTURE_HEADER + p.rgb.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, PICTURE_MAGIC, true);
+  dv.setUint16(4, p.width, true);
+  dv.setUint16(6, p.height, true);
+  dv.setFloat32(8, p.aspect, true);
+  out.set(p.rgb, PICTURE_HEADER);
+  return out;
+}
+
+/** null: not a picture, so a preview frame. */
+export function decodePicture(b: Uint8Array): ScenePicture | null {
+  if (b.length < PICTURE_HEADER) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const width = dv.getUint16(4, true), height = dv.getUint16(6, true);
+  if (dv.getUint32(0, true) !== PICTURE_MAGIC || b.length !== PICTURE_HEADER + 3 * width * height) return null;
+  return { width, height, aspect: dv.getFloat32(8, true), rgb: b.subarray(PICTURE_HEADER) };
+}

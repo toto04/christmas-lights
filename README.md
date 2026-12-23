@@ -14,6 +14,8 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 
 > **Clips scene:** upload videos under *Clips* in the portal and press ▶. The server shrinks them with ffmpeg to 48 rows of colour at up to 30 fps and separates the sound, which the portal plays in sync. They live in `clips/` in the data dir (about 25 MB a minute); the original isn't kept. The view settings carry over from clip to clip.
 
+> **Picture:** with Doom, Clips and Bad Apple the portal also shows the flat picture (top left), to compare the tree with. *LEDs* dims everything that doesn't land on one.
+
 ## Goals
 
 - **Effortless mapping.** Calibration should feel like a polished one-stop flow: open a web page on the phone, walk around the tree, done. Complexity behind the scenes is welcome (this is partly a "flex" project). Friction for the user is not.

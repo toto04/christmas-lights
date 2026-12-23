@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import type { Coords } from "@xmas/engine";
+import { type Coords, decodePicture } from "@xmas/engine";
 import { createApp } from "./app.ts";
 import { startWledPoll } from "./wled.ts";
 
@@ -147,6 +147,32 @@ test("restartScene recreates the active scene with its current params", async ()
     await Bun.sleep(50);
     expect(calls).toEqual([["a", { azimuth: 200 }]]);
     ws.close();
+  } finally {
+    a.stop();
+  }
+});
+
+test("flat pictures go only to the clients that asked, and stop when they say so", async () => {
+  const p = { width: 2, height: 1, aspect: 2, rgb: new Uint8Array([1, 2, 3, 4, 5, 6]) };
+  const a = createApp({ engine: { ...engine, picture: () => p }, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent" });
+  try {
+    const got = [0, 0], [one, two] = [0, 1].map((k) => {
+      const ws = new WebSocket(`ws://localhost:${a.port}/ws`);
+      ws.binaryType = "arraybuffer";
+      ws.onmessage = (e) => { if (typeof e.data !== "string" && decodePicture(new Uint8Array(e.data as ArrayBuffer))) got[k]!++; };
+      return ws;
+    });
+    await Promise.all([one!, two!].map((w) => new Promise((r) => (w.onopen = r))));
+    one!.send(JSON.stringify({ type: "picture", on: true }));
+    await Bun.sleep(300);
+    expect(got[0]).toBeGreaterThan(3);
+    expect(got[1]).toBe(0);
+    one!.send(JSON.stringify({ type: "picture", on: false }));
+    await Bun.sleep(60);
+    const before = got[0];
+    await Bun.sleep(150);
+    expect(got[0]).toBe(before!);
+    one!.close(); two!.close();
   } finally {
     a.stop();
   }

@@ -7,7 +7,8 @@
 //
 // Azimuth 0° is the +x axis, which the calibration points at the first camera it registered.
 
-import type { ParamSpec, ParamValues, SceneContext } from "../types.ts";
+import { linearToSrgb } from "../color/util.ts";
+import type { ParamSpec, ParamValues, SceneContext, ScenePicture } from "../types.ts";
 
 /** Shorthand for a number parameter. */
 export const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}): ParamSpec =>
@@ -163,6 +164,29 @@ export const viewOf = (p: ParamValues): View => ({
 /** A picture in linear light, one w × h plane per channel, row 0 at the top. */
 export type Picture = [Float32Array, Float32Array, Float32Array];
 export const newPicture = (w: number, h: number): Picture => [new Float32Array(w * h), new Float32Array(w * h), new Float32Array(w * h)];
+
+const SRGB8 = Uint8Array.from({ length: 4097 }, (_, v) => Math.round(255 * linearToSrgb(v / 4096)));
+
+/** For Scene.picture(): turns linear planes into the bytes a screen shows. The same plane may serve all channels. */
+export class PictureOut {
+  private out: ScenePicture;
+  constructor(width: number, height: number, aspect = width / height) {
+    this.out = { width, height, aspect, rgb: new Uint8Array(3 * width * height) };
+  }
+  /** gain and offset per channel: Bad Apple's two colours. */
+  write(p: Picture, gain: ArrayLike<number> = [1, 1, 1], offset: ArrayLike<number> = [0, 0, 0]): ScenePicture {
+    const { rgb } = this.out;
+    for (let ch = 0; ch < 3; ch++) {
+      const plane = p[ch]!, g = gain[ch]!, o = offset[ch]!;
+      for (let i = 0, k = ch; i < plane.length; i++, k += 3) rgb[k] = SRGB8[Math.min(4096, Math.max(0, (o + g * plane[i]!) * 4096 + 0.5)) | 0]!;
+    }
+    return this.out;
+  }
+  black(): ScenePicture {
+    this.out.rgb.fill(0);
+    return this.out;
+  }
+}
 
 export const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 

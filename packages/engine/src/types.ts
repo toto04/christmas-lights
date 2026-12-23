@@ -75,6 +75,16 @@ export interface SceneMedia {
   playing: boolean;
 }
 
+/** The flat picture behind a projected scene, for people to compare the tree with. */
+export interface ScenePicture {
+  width: number;
+  height: number;
+  /** Shape it is meant to be seen in, width / height: Doom's pixels aren't square. */
+  aspect: number;
+  /** sRGB bytes, 3 · width · height, from the top left. Reused by the next call. */
+  rgb: Uint8Array;
+}
+
 export interface Scene {
   /** Advance by a fixed dt (seconds). Numeric params arrive already smoothed. */
   step(dt: number, params: ParamValues, inputs: Inputs): void;
@@ -82,6 +92,8 @@ export interface Scene {
   sample(out: Float32Array): void;
   /** Optional soundtrack and where it is now. */
   media?(): SceneMedia | null;
+  /** Optional flat picture, as last sampled. Only called while somebody is looking at it. */
+  picture?(): ScenePicture | null;
   dispose?(): void;
 }
 
@@ -90,6 +102,8 @@ export interface SceneDef {
   name: string;
   description?: string;
   params: ParamSpec[];
+  /** Its scenes have a picture(), projected with the parameters of scenes/projection.ts. */
+  projected?: boolean;
   create(ctx: SceneContext): Scene;
 }
 

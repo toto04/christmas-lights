@@ -1,6 +1,6 @@
 // Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
-import { CLIPS_ID, calFrameMask, calSequence } from "@xmas/engine";
+import { CLIPS_ID, calFrameMask, calSequence, encodePicture } from "@xmas/engine";
 import type { ClientMsg, Coords, Engine, ParamValues, ServerMsg, ServerState } from "@xmas/engine";
 import { STEP_MS, liveFrame } from "@xmas/engine/calibration/live-code.ts";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
@@ -12,7 +12,7 @@ import type { WledStatus } from "./wled.ts";
 
 export interface AppOpts {
   engine: Pick<Engine, "scenes" | "state" | "setScene" | "setParams" | "setOutput" | "setCoords" | "input" | "tick" | "renderMask"> &
-    Partial<Pick<Engine, "media">>;
+    Partial<Pick<Engine, "media" | "picture">>;
   coords: Coords;
   httpPort: number;
   fps: number;
@@ -38,6 +38,7 @@ export function createApp(opts: AppOpts) {
   let calRun: ReturnType<typeof setTimeout> | null = null; // shows the next step of the colour code
   let calStep = 0;
   let calClient: unknown = null; // socket driving the calibration
+  const viewers = new Set<Bun.ServerWebSocket<undefined>>(); // looking at the flat picture
   const listeners = new Set<(s: ServerState) => void>();
   const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
 
@@ -58,6 +59,10 @@ export function createApp(opts: AppOpts) {
       message(ws, raw) {
         try {
           const m = JSON.parse(String(raw)) as ClientMsg;
+          if (m.type === "picture") {
+            if (m.on) viewers.add(ws); else viewers.delete(ws);
+            return;
+          }
           handleMsg(m);
           if (m.type.startsWith("cal.")) calClient = ws;
         } catch (e) {
@@ -65,6 +70,7 @@ export function createApp(opts: AppOpts) {
         }
       },
       close(ws) {
+        viewers.delete(ws);
         // Don't leave the tree stuck in calibration when the phone goes away. A reconnecting client's next cal.show re-enters it.
         if (ws !== calClient) return;
         calClient = null;
@@ -288,6 +294,12 @@ export function createApp(opts: AppOpts) {
     if (now - lastPreview >= 40) {
       lastPreview = now;
       server.publish("all", frame);
+      const picture = viewers.size && mode === "show" ? engine.picture?.() : null;
+      if (picture) {
+        const bytes = encodePicture(picture);
+        // a phone on slow Wi-Fi skips pictures instead of falling behind
+        for (const ws of viewers) if (ws.getBufferedAmount() < bytes.length) ws.send(bytes);
+      }
     }
   }, 1000 / opts.fps);
 

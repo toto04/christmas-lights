@@ -3,7 +3,7 @@
 
 import { srgbToLinear } from "../../color/util.ts";
 import type { SceneDef } from "../../types.ts";
-import { ColourSampler, type Picture, Projection, newPicture, num, viewOf, viewParams } from "../projection.ts";
+import { ColourSampler, type Picture, PictureOut, Projection, newPicture, num, viewOf, viewParams } from "../projection.ts";
 
 export const CLIPS_ID = "clips";
 
@@ -56,6 +56,7 @@ export const clipsScene: SceneDef = {
   description:
     "Plays your videos on the tree. Upload and pick them under Clips; set the direction you're watching from (0° = +x, where calibration started). " +
     "The portal plays the sound in sync (🔊 button, top left).",
+  projected: true,
   params: [
     { key: "clip", label: "Clip", type: "clip", default: "" },
     ...viewParams(),
@@ -66,7 +67,7 @@ export const clipsScene: SceneDef = {
   ],
   create(ctx) {
     let id: string | undefined;
-    let clip!: ClipVideo, proj!: Projection, screen!: ColourSampler;
+    let clip!: ClipVideo, proj!: Projection, screen!: ColourSampler, flat!: PictureOut;
     let bytes!: Uint8Array;
     // the two frames either side of the playhead
     let a!: Picture, b!: Picture, aK = -1, bK = -1;
@@ -79,6 +80,7 @@ export const clipsScene: SceneDef = {
       id = next; clip = c; t = 0; aK = bK = -1;
       proj = new Projection(ctx, c.width, c.height);
       screen = new ColourSampler(proj, c.width, c.height);
+      flat = new PictureOut(c.width, c.height);
       bytes = new Uint8Array(3 * c.width * c.height);
       a = newPicture(c.width, c.height);
       b = newPicture(c.width, c.height);
@@ -116,6 +118,7 @@ export const clipsScene: SceneDef = {
         screen.read(a, b, f - k0);
         screen.grade(out, { gain: 1, boost, saturation, contrast, pivot: PIVOT });
       },
+      picture: () => (!clip ? null : t >= duration() || aK < 0 ? flat.black() : flat.write(a)),
       media: () => (clip?.audio ? { audio: clip.audio, time: Math.min(t, duration()), rate: speed, playing: t < duration() } : null),
       dispose() { clip?.close(); },
     };

@@ -10,7 +10,7 @@
 
 import { srgbToLinear } from "../../color/util.ts";
 import type { SceneDef } from "../../types.ts";
-import { ColourSampler, type Picture, Projection, luma, newPicture, num, viewOf, viewParams } from "../projection.ts";
+import { ColourSampler, type Picture, PictureOut, Projection, luma, newPicture, num, viewOf, viewParams } from "../projection.ts";
 import { DOOM_H, DOOM_HZ, DOOM_W, Doom, loadDoom } from "./wasm.ts";
 
 /** Pictures are averaged down to this on arrival: still finer than the LEDs. */
@@ -41,6 +41,7 @@ export const doomScene: SceneDef = {
   description:
     "Yes, it runs Doom: the original engine plays its own demos on the server, and the tree is the screen. " +
     "Set the direction you're watching from (0° = +x, where calibration started). Run scripts/doom/build.ts once to install the game; until then the tree just glows red.",
+  projected: true,
   params: [
     ...viewParams(1.1),
     num("boost", "Boost", 0.2, 4, 1, 0.05),
@@ -76,6 +77,7 @@ export const doomScene: SceneDef = {
 
     const proj = new Projection(ctx, W, SCREEN_H);
     const screen = new ColourSampler(proj, W, H, H / SCREEN_H);
+    const flat = new PictureOut(W, H, W / SCREEN_H);
     let from = next(), to = next();
     let phase = 0; // 0..1 between the two pictures
     let gain = 0; // 0: not adapted yet
@@ -107,6 +109,7 @@ export const doomScene: SceneDef = {
         since = 0;
         screen.grade(out, { gain, boost, saturation, contrast, pivot: TARGET });
       },
+      picture: () => flat.write(phase < 0.5 ? from : to),
     };
   },
 };
