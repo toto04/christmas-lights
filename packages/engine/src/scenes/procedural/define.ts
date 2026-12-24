@@ -15,8 +15,17 @@ export interface ProceduralDef {
    * the speed only; `speed * t` in color() would jump by hours' worth of phase on a long-running server.
    */
   rate(p: Resolved): number;
+  /** Further clocks for things that move at their own speed, integrated in the same way: env.clocks. */
+  clocks?(p: Resolved): number[];
   /** Write the linear RGB of one LED at (x, y, z) into out[o], out[o+1], out[o+2]. */
-  color(x: number, y: number, z: number, t: number, p: Resolved, out: Float32Array, o: number): void;
+  color(x: number, y: number, z: number, t: number, p: Resolved, out: Float32Array, o: number, env: Env): void;
+}
+
+export interface Env {
+  clocks: number[];
+  /** Height of the lowest LED, and from there to the highest. */
+  z0: number;
+  height: number;
 }
 
 const HEX = /^#?[0-9a-f]{6}$/i;
@@ -48,14 +57,16 @@ export function defineProcedural(def: ProceduralDef): SceneDef {
       const pos = ctx.positions;
       let t = 0;
       let p = resolve({});
+      const env: Env = { clocks: (def.clocks?.(p) ?? []).map(() => 0), z0: ctx.bounds.min[2], height: Math.max(1e-6, ctx.bounds.max[2] - ctx.bounds.min[2]) };
       return {
         step(dt, raw) {
           p = resolve(raw);
           t += dt * def.rate(p);
+          def.clocks?.(p).forEach((rate, k) => { env.clocks[k]! += dt * rate; });
         },
         sample(out) {
           for (let i = 0; i < ctx.count; i++) {
-            def.color(pos[3 * i]!, pos[3 * i + 1]!, pos[3 * i + 2]!, t, p, out, 3 * i);
+            def.color(pos[3 * i]!, pos[3 * i + 1]!, pos[3 * i + 2]!, t, p, out, 3 * i, env);
           }
         },
       };

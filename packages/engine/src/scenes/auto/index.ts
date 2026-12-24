@@ -27,7 +27,10 @@ const autoParams: ParamSpec[] = [
   { key: "scene_time", label: "Time per scene", type: "number", min: 5, max: 600, step: 5, default: 75, unit: "s" },
   { key: "fade_time", label: "Crossfade", type: "number", min: 0.5, max: 20, step: 0.5, default: 4, unit: "s" },
   { key: "variation", label: "Variation", type: "number", min: 0, max: 1, step: 0.05, default: 0.6 },
+  { key: "order", label: "Order", type: "select", options: ["shuffled", "in order"], default: "shuffled" },
 ];
+/** A switch per scene, to leave it out. Ids are kebab-case, so these can't clash with the keys above. */
+const playKey = (d: SceneDef) => `play-${d.id}`;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -134,7 +137,7 @@ export function makeAutoShow(pool: SceneDef[], opts: AutoShowOptions = {}): Scen
     id: "auto-show",
     name: "Auto show",
     description: "Plays every scene in turn with crossfades, drifting each scene's parameters slowly.",
-    params: autoParams,
+    params: [...autoParams, ...defs.map((d): ParamSpec => ({ key: playKey(d), label: `Play ${d.name}`, type: "boolean", default: true, advanced: true }))],
     create: (ctx) => new AutoShow(ctx, defs, opts),
   }];
 }
@@ -163,16 +166,43 @@ class AutoShow implements Scene {
 
   // ----- playlist -----
 
-  private available(): number {
-    return this.defs.length - this.broken.size;
+  private off = new Set<SceneDef>(); // switched off by the viewer
+  private inOrder = false;
+
+  private usable(d: SceneDef): boolean {
+    return !this.broken.has(d) && !this.off.has(d);
+  }
+
+  /** Scenes that could follow the current one. */
+  private others(): number {
+    let n = 0;
+    for (const d of this.defs) if (d !== this.cur?.def && this.usable(d)) n++;
+    return n;
+  }
+
+  private readPlaylist(params: ParamValues) {
+    this.inOrder = params.order === "in order";
+    this.off.clear();
+    for (const d of this.defs) if (params[playKey(d)] === false) this.off.add(d);
+    // with everything switched off there would be no show: play it all
+    if (!this.defs.some((d) => this.usable(d))) this.off.clear();
   }
 
   /** Shuffled bag: everything once before anything repeats, never the same scene twice in a row. */
   private nextDef(): SceneDef | undefined {
+    if (this.inOrder) {
+      this.bag = [];
+      const n = this.defs.length, at = this.last ? this.defs.indexOf(this.last) : -1;
+      for (let k = 1; k <= n; k++) {
+        const d = this.defs[(at + k) % n]!;
+        if (this.usable(d)) return (this.last = d);
+      }
+      return undefined;
+    }
     for (let guard = 0; guard < 2; guard++) {
-      this.bag = this.bag.filter((d) => !this.broken.has(d));
+      this.bag = this.bag.filter((d) => this.usable(d));
       if (this.bag.length === 0) {
-        const live = this.defs.filter((d) => !this.broken.has(d));
+        const live = this.defs.filter((d) => this.usable(d));
         for (let i = live.length - 1; i > 0; i--) {
           const j = Math.floor(this.rnd() * (i + 1));
           [live[i], live[j]] = [live[j]!, live[i]!];
@@ -248,6 +278,7 @@ class AutoShow implements Scene {
     const sceneTime = Math.max(0.1, Number(params.scene_time ?? 75));
     const fadeTime = Math.max(0.05, Number(params.fade_time ?? 4));
     const variation = Math.min(1, Math.max(0, Number(params.variation ?? 0.6)));
+    this.readPlaylist(params);
     this.calls++;
     this.clock += dt;
 
@@ -260,8 +291,8 @@ class AutoShow implements Scene {
     cur.t += dt;
     if (this.inc) this.inc.t += dt;
 
-    // a dead incoming scene that nobody has seen is simply replaced
-    if (this.inc?.dead && !this.fading) {
+    // an incoming scene that nobody has seen, and that died or was switched off, is simply replaced
+    if (this.inc && !this.fading && (this.inc.dead || this.off.has(this.inc.def))) {
       this.drop(this.inc);
       this.inc = undefined;
     }
@@ -271,9 +302,8 @@ class AutoShow implements Scene {
       if (this.progress >= 1) this.finishFade();
     } else {
       cur.age += dt;
-      const due = cur.age >= sceneTime || cur.dead;
-      const others = this.available() - (cur.dead ? 0 : 1);
-      if (others > 0 && !this.inc && this.clock >= this.retryAt && (cur.dead || cur.age >= sceneTime - WARMUP)) {
+      const unwanted = cur.dead || this.off.has(cur.def), due = cur.age >= sceneTime || unwanted;
+      if (this.others() > 0 && !this.inc && this.clock >= this.retryAt && (unwanted || cur.age >= sceneTime - WARMUP)) {
         this.inc = this.spawn();
       }
       if (this.inc && due) {

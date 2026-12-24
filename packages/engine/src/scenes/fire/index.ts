@@ -2,6 +2,8 @@
 import type { Inputs, ParamValues, Rgb, SceneDef, Vec3 } from "../../types.ts";
 import { FluidSolver } from "../../sim/fluid3d.ts";
 import { blackbodyRgb, CH_STAR_RGB, C2_SWAN_RGB } from "../../color/emission.ts";
+import { ColorParams } from "../../color/util.ts";
+import { valueNoise } from "../procedural/noise.ts";
 import { reactCells, T_AMBIENT } from "./fire-chem.ts";
 
 const NX = 24, NY = 24, NZ = 48;
@@ -11,6 +13,18 @@ const BURNER_T = 1100; // K: flame-holder temperature of the burner (the pilot t
 
 const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}) =>
   ({ key, label, type: "number" as const, min, max, step, default: def, ...extra });
+
+/** What metal salts do to a flame (linear RGB). "custom" uses the colour parameter. */
+const SALTS: Record<string, Rgb> = {
+  lithium: [1, 0.02, 0.05], // crimson
+  calcium: [1, 0.2, 0.01], // orange-red
+  sodium: [1, 0.5, 0.02], // golden yellow
+  boron: [0.12, 1, 0.08], // green
+  copper: [0, 0.6, 0.75], // blue-green
+  potassium: [0.5, 0.12, 1], // lilac
+};
+/** Seconds per flicker of the ember bed, and how much of the tree's height it reaches. */
+const EMBER_S = 1.6, EMBER_HEIGHT = 0.22;
 
 export const fireScene: SceneDef = {
   id: "fire", name: "Fire",
@@ -22,6 +36,12 @@ export const fireScene: SceneDef = {
     num("wind_y", "Wind Y", -3, 3, 0, 0.1, { unit: "m/s" }),
     num("turbulence", "Turbulence", 0, 1, 0.4, 0.05),
     num("exposure_bias", "Brightness", 0.1, 4, 1.5, 0.05),
+    { key: "salt", label: "Salt in the fuel (flame colour)", type: "select", options: ["none", ...Object.keys(SALTS), "custom"], default: "none" },
+    { key: "salt_color", label: "Custom flame colour", type: "color", default: "#ff40c0" },
+    num("salt_amount", "Amount of salt", 0, 1, 0.8, 0.05),
+    num("swirl", "Fire whirl", -3, 3, 0, 0.1),
+    num("embers", "Glowing embers", 0, 2, 0, 0.05),
+    num("flicker", "Burner flicker", 0, 2, 1, 0.05, { advanced: true }),
     num("buoyancy", "Buoyancy", 0, 2, 0.3, 0.02, { advanced: true }),
     num("cooling", "Cooling", 0, 4, 1, 0.05, { advanced: true }),
     num("burner_radius", "Burner radius", 0.1, 1, 0.8, 0.05, { unit: "m", advanced: true }),
@@ -48,7 +68,8 @@ export const fireScene: SceneDef = {
     const tmp: [number, number, number] = [0, 0, 0];
     const omega = new Float32Array(NX * NY * NZ);
     const N = NX * NY * NZ;
-    let bias = 1, reach = 0.3, time = 0;
+    let bias = 1, reach = 0.3, time = 0, whirl = 0, embers = 0, tint: Rgb | null = null, amount = 0;
+    const colors = new ColorParams();
     const kb = Math.max(0, Math.round((min[2] - dmin[2]) / cellSize)); // burner sits at the tree's base
     const turb = new TurbulenceLattice(7);
 
@@ -65,13 +86,14 @@ export const fireScene: SceneDef = {
       const phi = p("phi"), inflow = p("inflow_speed");
       const F = fuel.data, O = oxy.data, T = temp.data, S = soot.data;
       const u = fluid.u.data, v = fluid.v.data, w = fluid.w.data;
-      bias = p("exposure_bias"); reach = p("reach");
+      bias = p("exposure_bias"); reach = p("reach"); embers = p("embers"); amount = p("salt_amount");
+      tint = params.salt === "custom" ? colors.get(params, "salt_color") : SALTS[params.salt as string] ?? null;
       time += dt;
       turb.advance(dt);
 
       // --- sources: burner disc at the base. Premixed fuel:oxygen = phi (in stoichiometric units).
       const R = p("burner_radius"), r2 = R * R;
-      const flick = 1 + 0.2 * Math.sin(time * 7.3) + 0.2 * Math.sin(time * 2.9 + 1) * Math.sin(time * 11.1);
+      const flick = 1 + p("flicker") * (0.2 * Math.sin(time * 7.3) + 0.2 * Math.sin(time * 2.9 + 1) * Math.sin(time * 11.1));
       let n = 0;
       for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
         if (k < kb || k >= kb + 2) continue;
@@ -115,6 +137,22 @@ export const fireScene: SceneDef = {
         u[n] = u[n]! - b * gx + (wx - u[n]!) * kw;
         v[n] = v[n]! - b * gy + (wy - v[n]!) * kw;
         w[n] = w[n]! - b * gz;
+      }
+      // Fire whirl: air turning around an axis that itself snakes around the trunk, a corkscrew the flame is drawn into.
+      const swirl = p("swirl");
+      if (Math.abs(swirl) > 1e-3) {
+        whirl = (whirl + 1.3 * swirl * dt) % (2 * Math.PI);
+        const R0 = NX * cellSize / 2, ks = 1 - Math.exp(-4 * dt), pull = 0.8 * Math.abs(swirl), off = 0.22 * R0 * Math.min(1, Math.abs(swirl));
+        n = 0;
+        for (let k = 0; k < NZ; k++) {
+          const a = whirl - Math.sign(swirl) * 2.2 * k * cellSize, ax = off * Math.cos(a), ay = off * Math.sin(a);
+          for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++, n++) {
+            const x = (i + 0.5 - NX / 2) * cellSize - ax, y = (j + 0.5 - NY / 2) * cellSize - ay, f = 1 - (x * x + y * y) / (R0 * R0);
+            if (f <= 0) continue;
+            u[n] = u[n]! + (-2 * swirl * y - pull * x - u[n]!) * ks * f;
+            v[n] = v[n]! + (2 * swirl * x - pull * y - v[n]!) * ks * f;
+          }
+        }
       }
       // Turbulent gusts: smooth random forcing on the hot gas, so the flame never settles into a steady column.
       const tk = p("turbulence") * 14 * dt;
@@ -172,9 +210,20 @@ export const fireScene: SceneDef = {
           const ch = Math.min(om, 40) * CHEM_GAIN / (1 + SOOT_SHADE * s); // sooty flames hide their blue reaction zone
           // Hot soot-free gas still glows faintly (CO2/H2O/CO bands, modelled as a weak greybody).
           const e = s * SOOT_GAIN + GAS_GAIN * Math.max(0, (t - 1000) / 1000);
-          const r = gain * (e * bb[0] + ch * (0.7 * CH_STAR_RGB[0] + 0.3 * C2_SWAN_RGB[0]));
-          const g = gain * (e * bb[1] + ch * (0.7 * CH_STAR_RGB[1] + 0.3 * C2_SWAN_RGB[1]));
-          const b = gain * (e * bb[2] + ch * (0.7 * CH_STAR_RGB[2] + 0.3 * C2_SWAN_RGB[2]));
+          let r = gain * (e * bb[0] + ch * (0.7 * CH_STAR_RGB[0] + 0.3 * C2_SWAN_RGB[0]));
+          let g = gain * (e * bb[1] + ch * (0.7 * CH_STAR_RGB[1] + 0.3 * C2_SWAN_RGB[1]));
+          let b = gain * (e * bb[2] + ch * (0.7 * CH_STAR_RGB[2] + 0.3 * C2_SWAN_RGB[2]));
+          if (tint) { // salted: the same light, in the salt's colour
+            const light = Math.max(r, g, b);
+            r += (light * tint[0] - r) * amount; g += (light * tint[1] - g) * amount; b += (light * tint[2] - b) * amount;
+          }
+          if (embers > 0) {
+            const x = pos[3 * l]!, y = pos[3 * l + 1]!, z = pos[3 * l + 2]!, low = 1 - (z - min[2]) / (EMBER_HEIGHT * (max[2] - min[2]));
+            if (low > 0) {
+              const glow = embers * low * (0.15 + 1.5 * valueNoise(5 * x, 5 * y, 5 * z - time / EMBER_S) ** 2);
+              r += glow; g += 0.16 * glow; b += 0.005 * glow;
+            }
+          }
           // The output stage tone-maps each channel (x / (1 + x)), which bleaches bright orange to white.
           // Pre-shape so the result is c / (1 + max): same highlight roll-off, hue kept.
           const m = 1 + Math.max(r, g, b);

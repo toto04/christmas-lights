@@ -75,7 +75,7 @@ export class Looks {
       if (on && edited) b.title = b.ariaLabel = `${p?.name ?? "Default"}, changed since`;
       return b;
     }));
-    this.update.hidden = this.edit.hidden = !this.base;
+    this.update.hidden = this.edit.hidden = !this.base || !!this.base.builtin; // built-in ones stay as they are: Save as… makes your own
     this.update.disabled = this.revert.disabled = !edited;
     this.revert.textContent = this.base ? "Revert" : "Reset";
   }
@@ -90,9 +90,9 @@ export class Looks {
     const check = () => {
       const n = name.value.replace(/\s+/g, " ").trim();
       const twin = this.presets.find((x) => x.sceneId === scene.id && x.id !== p?.id && x.name.toLowerCase() === n.toLowerCase());
-      ok.textContent = p ? "Rename" : twin ? "Replace" : "Save";
-      ok.disabled = !n || (!!p && !!twin);
-      note.textContent = twin ? (p ? `${scene.name} already has a preset called ${twin.name}.` : `This replaces ${twin.name}.`) : "";
+      ok.textContent = p ? "Rename" : twin && !twin.builtin ? "Replace" : "Save";
+      ok.disabled = !n || (!!twin && (!!p || !!twin.builtin));
+      note.textContent = twin?.builtin ? `${twin.name} is a built-in preset, pick another name.` : twin ? (p ? `${scene.name} already has a preset called ${twin.name}.` : `This replaces ${twin.name}.`) : "";
       return n;
     };
     name.oninput = check;

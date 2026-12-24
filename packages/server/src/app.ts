@@ -26,7 +26,7 @@ export interface AppOpts {
   /** What every scene was last set to, and the presets. */
   memory?: SceneMemory;
   onPersist?: (s: ServerState) => void;
-  onPresets?: (p: Preset[]) => void;
+  onPresets?: (saved: Preset[]) => void;
 }
 
 export function createApp(opts: AppOpts) {
@@ -44,7 +44,7 @@ export function createApp(opts: AppOpts) {
   const viewers = new Set<Bun.ServerWebSocket<undefined>>(); // looking at the flat picture
   const listeners = new Set<(s: ServerState) => void>();
   const presetListeners = new Set<() => void>();
-  const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
+  const sceneInfos = () => engine.scenes.map(({ create, presets, ...info }) => info);
 
   const specs = (sceneId: string) => engine.scenes.find((s) => s.id === sceneId)!.params;
 
@@ -109,7 +109,7 @@ export function createApp(opts: AppOpts) {
 
   function presetsChanged() {
     broadcast({ type: "presets", presets: memory.presets() });
-    opts.onPresets?.(memory.presets());
+    opts.onPresets?.(memory.savedPresets());
     for (const cb of presetListeners) cb();
   }
 

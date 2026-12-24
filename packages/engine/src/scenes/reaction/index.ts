@@ -1,4 +1,5 @@
 // OWNER: S9. Reaction-diffusion living patterns.
+import { ColorParams } from "../../color/util.ts";
 import type { ParamValues, Rgb, Scene, SceneContext, SceneDef } from "../../types.ts";
 import { GrayScott, NX, NY, NZ } from "./sim.ts";
 
@@ -25,7 +26,14 @@ export const PALETTES: Record<string, Palette> = {
   magma: { bg: [0.035, 0, 0.022], body: [0.95, 0.17, 0], core: [0.42, 0, 0.015], grow: [1.8, 1.05, 0.08], fade: [0.32, 0, 0.3] },
   orchid: { bg: [0, 0.028, 0.018], body: [0.6, 0.03, 0.6], core: [0.14, 0.02, 0.7], grow: [1.6, 0.45, 0.9], fade: [0, 0.36, 0.22] },
 };
+/** What "shift" goes through. */
 const NAMES = Object.keys(PALETTES);
+/** Only when picked. */
+const EXTRA: Record<string, Palette> = {
+  gold: { bg: [0.03, 0.005, 0], body: [0.9, 0.3, 0.015], core: [0.55, 0.06, 0], grow: [1.8, 1, 0.3], fade: [0.35, 0.04, 0] },
+  christmas: { bg: [0, 0.03, 0.006], body: [0.9, 0.02, 0.01], core: [0.35, 0, 0.01], grow: [1.7, 0.85, 0.1], fade: [0, 0.4, 0.04] },
+  frost: { bg: [0, 0.008, 0.05], body: [0.12, 0.45, 0.9], core: [0.01, 0.06, 0.7], grow: [1.2, 1.5, 1.7], fade: [0, 0.12, 0.4] },
+};
 /** "shift": each palette holds, then blends into the next. */
 const PALETTE_S = 50, PALETTE_FADE_S = 14;
 
@@ -60,6 +68,10 @@ export class LivingPatterns implements Scene {
   private colors: Palette = { bg: [0, 0, 0], body: [0, 0, 0], core: [0, 0, 0], grow: [0, 0, 0], fade: [0, 0, 0] };
   private angle: number;
   private rise = 0;
+  private twist = 0.5;
+  private gain = 1;
+  private edges = 1;
+  private readonly custom = new ColorParams();
   private scale = 1;
   private wave = 0;
   private iterations = 0;
@@ -93,6 +105,10 @@ export class LivingPatterns implements Scene {
     const drift = Number(params.drift_period);
     this.scale = Math.max(0.3, Number(params.scale));
     this.time += dt;
+    this.twist = Number(params.twist);
+    this.gain = Number(params.brightness);
+    this.edges = Number(params.edges);
+    const restless = WAVE_K * Number(params.restless);
     this.angle = (this.angle + Number(params.swirl) * dt) % (2 * Math.PI);
     this.rise += Number(params.rise) * dt;
     this.wave = (this.wave + 0.55 * speed * dt) % (2 * Math.PI);
@@ -129,17 +145,17 @@ export class LivingPatterns implements Scene {
     this.iterations += RATE * speed * dt;
     const todo = Math.min(MAX_ITER, Math.floor(this.iterations));
     this.iterations = Math.min(1, this.iterations - todo);
-    for (let i = 0; i < todo; i++) this.sim.iterate(this.feed, this.kill, WAVE_K, this.wave);
+    for (let i = 0; i < todo; i++) this.sim.iterate(this.feed, this.kill, restless, this.wave);
 
     this.look(dt);
-    this.blendPalette(String(params.palette));
+    this.blendPalette(String(params.palette), params);
   }
 
   /** Where LED i currently reads the grid (in cells): the pattern slowly turns and climbs through the tree. */
   private cell(i: number, out: Float32Array): void {
     const p = this.ctx.positions;
     const x = p[3 * i]! - this.cx, y = p[3 * i + 1]! - this.cy, z = p[3 * i + 2]! - this.z0;
-    const a = this.angle + 0.5 * z;
+    const a = this.angle + this.twist * z;
     const c = Math.cos(a), s = Math.sin(a);
     const k = 1 / (CELL * this.scale);
     out[0] = (c * x - s * y) * k + NX / 2;
@@ -166,8 +182,12 @@ export class LivingPatterns implements Scene {
     }
   }
 
-  private blendPalette(name: string): void {
-    let from = PALETTES[name], to = from, t = 0;
+  private blendPalette(name: string, params: ParamValues): void {
+    const own = (key: string) => this.custom.get(params, key);
+    let from = name === "custom"
+      ? { bg: own("bg_color"), body: own("body_color"), core: own("core_color"), grow: own("grow_color").map((v) => 1.8 * v) as Rgb, fade: own("fade_color") }
+      : PALETTES[name] ?? EXTRA[name];
+    let to = from, t = 0;
     if (!from) {
       const k = Math.floor(this.paletteT / PALETTE_S);
       from = PALETTES[NAMES[k % NAMES.length]!]!;
@@ -187,14 +207,14 @@ export class LivingPatterns implements Scene {
       const deep = smooth(0.24, 0.36, v);
       const d = (v - this.slow[i]!) * 11;
       // edges that are advancing flare up, retreating ones leave a cool afterglow
-      const g = smooth(0.2, 1.2, d) * smooth(0.02, 0.14, v);
+      const g = Math.min(1, this.edges * smooth(0.2, 1.2, d) * smooth(0.02, 0.14, v));
       const f = smooth(0.12, 1, -d) * (1 - deep);
       for (let c = 0; c < 3; c++) {
         let x = bg[c]! + (body[c]! - bg[c]!) * s;
         x += (core[c]! - x) * deep;
         x += (grow[c]! - x) * g;
-        x += (fade[c]! - x) * f * 0.65;
-        out[3 * i + c] = x;
+        x += (fade[c]! - x) * Math.min(1, f * 0.65 * this.edges);
+        out[3 * i + c] = x * this.gain;
       }
     }
   }
@@ -211,11 +231,20 @@ export const reactionScenes: SceneDef[] = [
       { key: "speed", label: "Speed", type: "number", min: 0.2, max: 2, step: 0.05, default: 1 },
       { key: "scale", label: "Pattern size", type: "number", min: 0.7, max: 1.7, step: 0.05, default: 1 },
       { key: "regime", label: "Regime", type: "select", options: ["drift", "spots", "worms", "coral"], default: "drift" },
-      { key: "palette", label: "Palette", type: "select", options: ["shift", ...NAMES], default: "shift" },
+      { key: "palette", label: "Palette", type: "select", options: ["shift", ...NAMES, ...Object.keys(EXTRA), "custom"], default: "shift" },
+      { key: "brightness", label: "Pattern brightness", type: "number", min: 0.1, max: 3, step: 0.05, default: 1 },
+      { key: "edges", label: "Glow of moving edges", type: "number", min: 0, max: 2, step: 0.05, default: 1 },
+      { key: "body_color", label: "Custom: pattern", type: "color", default: "#f26a18", advanced: true },
+      { key: "core_color", label: "Custom: inside", type: "color", default: "#b01040", advanced: true },
+      { key: "grow_color", label: "Custom: growing edges", type: "color", default: "#ffe080", advanced: true },
+      { key: "fade_color", label: "Custom: dissolving edges", type: "color", default: "#6020a0", advanced: true },
+      { key: "bg_color", label: "Custom: background", type: "color", default: "#080c20", advanced: true },
       { key: "drift_period", label: "Drift cycle", type: "number", min: 30, max: 600, step: 5, default: 75, unit: "s", advanced: true },
       { key: "drops", label: "New growth and wounds", type: "number", min: 0, max: 3, step: 0.1, default: 1, advanced: true },
       { key: "swirl", label: "Swirl", type: "number", min: -0.5, max: 0.5, step: 0.01, default: 0.07, unit: "rad/s", advanced: true },
       { key: "rise", label: "Rise", type: "number", min: -0.3, max: 0.3, step: 0.01, default: 0.03, unit: "/s", advanced: true },
+      { key: "twist", label: "Twist", type: "number", min: -2, max: 2, step: 0.05, default: 0.5, unit: "rad/m", advanced: true },
+      { key: "restless", label: "Restlessness", type: "number", min: 0, max: 2, step: 0.05, default: 1, advanced: true },
     ],
     create: (ctx) => new LivingPatterns(ctx, 11 + 7919 * created++),
   },

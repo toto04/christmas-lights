@@ -21,3 +21,16 @@ export function hsvToLinear(h: number, s: number, v: number): Rgb {
   const f = (n: number) => v - v * s * Math.max(0, Math.min(k(n), 4 - k(n), 1));
   return [srgbToLinear(f(5)), srgbToLinear(f(3)), srgbToLinear(f(1))];
 }
+
+/** Colour parameters as linear RGB, converted only when their hex changes. */
+export class ColorParams {
+  private hex: Record<string, unknown> = {};
+  private rgb: Record<string, Rgb> = {};
+  get(params: Record<string, unknown>, key: string): Rgb {
+    if (params[key] !== this.hex[key]) {
+      this.rgb[key] = hexToLinear(params[key] as string);
+      this.hex[key] = params[key];
+    }
+    return this.rgb[key]!;
+  }
+}

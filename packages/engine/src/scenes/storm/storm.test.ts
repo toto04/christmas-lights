@@ -5,7 +5,7 @@ import { Engine } from "../../engine.ts";
 import { DEFAULT_STRANDS, type ParamValues, type SceneContext } from "../../types.ts";
 import { growBolt } from "./bolt.ts";
 import { buildGraph, components } from "./graph.ts";
-import { createStorm, stormScenes } from "./index.ts";
+import { createStorm, goldenStormScene, stormScenes } from "./index.ts";
 import { makeRng } from "./rng.ts";
 
 const coords = sampleTree(DEFAULT_STRANDS);
@@ -13,7 +13,6 @@ const ctx: SceneContext = {
   positions: coordsToPositions(coords), count: coords.leds.length, bounds: coordsBounds(coords), strands: coords.strands,
 };
 const def = stormScenes[0]!;
-const defaults: ParamValues = Object.fromEntries(def.params.map((p) => [p.key, p.default]));
 
 /** Engine running a storm with a fixed seed; returns the scene too, to know which stage it is in. */
 function storm(params: ParamValues = {}, seed = 1225) {
@@ -96,13 +95,13 @@ describe("thunderstorm on the LEDs", () => {
     expect(meanByte / frames).toBeLessThan(40); // moody, not a lamp
   });
 
-  test("at maximum settings: at most 3 flashes in any second, never the whole tree, finite output", () => {
+  for (const def of stormScenes) test(`${def.id} at maximum settings: at most 3 flashes in any second, never the whole tree, finite output`, () => {
     const max: ParamValues = {};
     for (const p of def.params) if (p.type === "number") max[p.key] = p.max;
     max.cycle_time = 30;
     max.leader_time = 0.3;
-    const scene = createStorm(ctx, 99);
-    const params = { ...defaults, ...max };
+    const scene = def.create(ctx) as ReturnType<typeof createStorm>;
+    const params = { ...Object.fromEntries(def.params.map((p) => [p.key, p.default])), ...max };
     const eng = new Engine({ coords, scenes: [{ ...def, create: () => scene }] });
     eng.setParams(params);
     const flashes: number[] = [];
@@ -118,7 +117,8 @@ describe("thunderstorm on the LEDs", () => {
       }
       // a flash = the tree's total light jumping up (mean +4 per LED channel within 60 ms)
       const jump = k > 3 && sum - Math.min(...recent) > 4 * 3 * coords.led_count;
-      if (jump && !rising) flashes.push(k / 50);
+      // (one stroke's plateau can cross that line twice: what follows within the same 60 ms is still the same flash)
+      if (jump && !rising && !(k / 50 - flashes.at(-1)! < 0.07)) flashes.push(k / 50);
       rising = jump;
       recent[k % 3] = sum;
       expect(bright).toBeLessThan(coords.led_count * 0.6);
@@ -128,6 +128,23 @@ describe("thunderstorm on the LEDs", () => {
     expect(flashes.length).toBeGreaterThan(50);
     for (let i = 3; i < flashes.length; i++) expect(flashes[i]! - flashes[i - 3]!).toBeGreaterThan(1);
   }, 30000);
+
+  test("the golden storm is warm all the time: red leads, blue trails (final bytes)", () => {
+    const eng = new Engine({ coords, scenes: [goldenStormScene], output: { dither: false } });
+    eng.setParams({ strike_rate: 20 });
+    let cold = 0, lit = 0, brightestRed = 0;
+    for (let k = 1; k <= 60 * 50; k++) {
+      const b = eng.tick(0.02);
+      for (let i = 0; i < b.length; i += 3) {
+        if (b[i]! > 12) lit++;
+        if (b[i]! < b[i + 1]! || b[i + 1]! < b[i + 2]!) cold++;
+        brightestRed = Math.max(brightestRed, b[i]!);
+      }
+    }
+    expect(cold).toBe(0);
+    expect(lit / (60 * 50 * coords.led_count)).toBeGreaterThan(0.6);
+    expect(brightestRed).toBeGreaterThan(130); // and it still strikes
+  });
 
   test("strike rate 0 means no lightning", () => {
     const { eng, sim } = storm({ strike_rate: 0 });

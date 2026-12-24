@@ -11,6 +11,11 @@ export interface StormParams {
   branching: number;
   leader_time: number;
   cycle_time: number;
+  calm: number; // how far the storm dies down between its peaks: 0 = never
+  rain_speed: number;
+  sheet: number; // how often clouds flicker without a strike
+  restrikes: number; // multiplier on the extra strokes after the first
+  afterglow: number; // how long a bolt takes to fade, multiplier
 }
 
 export const MAX_DROPS = 96;
@@ -95,16 +100,17 @@ export class StormSim {
     this.cyclePhase = (this.cyclePhase + dt / Math.max(10, p.cycle_time)) % 1;
     // two slower wobbles so that no two cycles are alike
     const wobble = 0.1 * Math.sin(this.t * 0.173) + 0.07 * Math.sin(this.t * 0.0611 + 2);
-    this.activity = Math.max(0, Math.min(1, 0.5 - 0.5 * Math.cos(2 * Math.PI * this.cyclePhase) + wobble));
+    const full = Math.max(0, Math.min(1, 0.5 - 0.5 * Math.cos(2 * Math.PI * this.cyclePhase) + wobble));
+    this.activity = 1 - p.calm * (1 - full);
     this.drift += dt * p.cloud_speed * (0.5 + 0.5 * p.intensity) * (0.6 + 0.8 * this.activity);
 
     for (let d = 0; d < MAX_DROPS; d++) {
-      this.dropZ[d]! -= dt * this.dropSpeed[d]!;
+      this.dropZ[d]! -= dt * this.dropSpeed[d]! * p.rain_speed;
       if (this.dropZ[d]! < this.zMin - 0.35) this.newDrop(d);
     }
 
     this.stepFlickers(dt, p);
-    this.stepBolt(dt);
+    this.stepBolt(dt, p.afterglow);
 
     if (p.strike_rate < 0.05) return; // a slider on its way to 0 only gets there asymptotically
     this.charge += dt * (p.strike_rate / 60) * (0.35 + 1.9 * this.activity ** 2);
@@ -114,7 +120,7 @@ export class StormSim {
   }
 
   private stepFlickers(dt: number, p: StormParams) {
-    const rate = p.intensity * (0.08 + 0.25 * this.activity);
+    const rate = p.sheet * p.intensity * (0.08 + 0.25 * this.activity);
     for (let f = 0; f < MAX_FLICKERS; f++) {
       this.flickerLevel[f]! *= Math.exp(-dt / 0.09);
       if (this.flickerPulses[f]! > 0) {
@@ -159,18 +165,20 @@ export class StormSim {
     }
     for (const j of this.jumps) { j.at = ((j.at - this.jumps[0]!.at) / at) * this.leaderTime; }
     for (const j of this.jumps) j.to /= to;
-    const re = 1 + Math.floor(r() * 4);
+    const re = Math.round((1 + Math.floor(r() * 4)) * p.restrikes);
     this.strokes = [{ gap: 0, amp: 1 }];
     for (let k = 0; k < re; k++) this.strokes.push({ gap: 0.09 + r() ** 2 * 0.35, amp: 0.4 + r() * 0.5 });
     this.strokeIndex = 0;
     this.strokeAmp = 0;
   }
 
-  private stepBolt(dt: number) {
+  private stepBolt(dt: number, afterglow: number) {
     if (!this.bolt) return;
     this.boltAge += dt;
     for (const j of this.jumps) if (this.boltAge >= j.at) this.front = Math.max(this.front, j.to);
-    if (this.sinceStroke >= 0) this.sinceStroke += dt;
+    // a long afterglow must not hold up the next strike: once that is due, the rest of it goes by faster
+    const hurry = this.sinceStroke > 2.4 && this.charge >= this.threshold ? 6 : 1;
+    if (this.sinceStroke >= 0) this.sinceStroke += dt * hurry;
 
     const next = this.strokes[this.strokeIndex];
     if (next) {
@@ -181,7 +189,7 @@ export class StormSim {
         this.sinceStroke = 0;
         this.front = 1;
       }
-    } else if (this.sinceStroke > 2.4) {
+    } else if (this.sinceStroke > 2.4 * afterglow) {
       this.bolt = null;
       this.flash = 0;
       this.sinceStroke = -1;

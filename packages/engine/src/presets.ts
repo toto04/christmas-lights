@@ -7,6 +7,7 @@ export interface Preset {
   sceneId: string;
   name: string;
   params: ParamValues; // every parameter except clips and shared ones, so that a later change of defaults leaves the look alone
+  builtin?: true; // comes with the scene: can't be changed, and isn't saved
 }
 
 export interface SavedScene {
@@ -64,6 +65,8 @@ export function sameLook(specs: ParamSpec[], a?: ParamValues, b?: ParamValues): 
   return specs.every((s) => sameValue(s, x[s.key], y[s.key]));
 }
 
+const same = (p: Preset, sceneId: string, name: string) => p.sceneId === sceneId && p.name.toLowerCase() === name.toLowerCase();
+
 const isPreset = (p: any): p is Preset =>
   !!p && typeof p.id === "string" && typeof p.sceneId === "string" && typeof p.name === "string" && !!p.params && typeof p.params === "object";
 
@@ -71,9 +74,13 @@ export class SceneMemory {
   private scenes = new Map<string, SavedScene>();
   private common: ParamValues = {}; // shared parameters that differ from their default
   private list: Preset[] = [];
+  private builtin: Preset[];
 
   /** Anything unusable in the saved data is dropped; what belongs to scenes this version doesn't have is kept. */
-  constructor(private defs: { id: string; params: ParamSpec[] }[], saved: { scenes?: unknown; shared?: unknown; presets?: unknown } = {}) {
+  constructor(private defs: { id: string; params: ParamSpec[]; presets?: Record<string, ParamValues> }[], saved: { scenes?: unknown; shared?: unknown; presets?: unknown } = {}) {
+    this.builtin = defs.flatMap((d) => Object.entries(d.presets ?? {}).map(([name, params]): Preset => ({
+      id: `builtin/${d.id}/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, sceneId: d.id, name, params: lookOf(d.params, params), builtin: true,
+    })));
     for (const [id, s] of Object.entries((saved.scenes ?? {}) as Record<string, SavedScene>))
       if (s?.params && typeof s.params === "object") this.scenes.set(id, { params: s.params, ...(typeof s.preset === "string" && { preset: s.preset }) });
     if (saved.shared && typeof saved.shared === "object") this.common = { ...(saved.shared as ParamValues) };
@@ -112,7 +119,7 @@ export class SceneMemory {
   /** The preset the scene's parameters started from; null: its defaults. */
   base(sceneId: string): string | null {
     const id = this.scenes.get(sceneId)?.preset;
-    return this.list.find((p) => p.id === id && p.sceneId === sceneId)?.id ?? null;
+    return this.presets().find((p) => p.id === id && p.sceneId === sceneId)?.id ?? null;
   }
 
   setBase(sceneId: string, preset: string | null) {
@@ -125,10 +132,16 @@ export class SceneMemory {
 
   // ----- presets -----
 
-  presets(): Preset[] { return this.list; }
+  /** The ones the scenes come with, then the saved ones. A saved one hides a built-in one of the same name: it may be older. */
+  presets(): Preset[] {
+    return [...this.builtin.filter((b) => !this.list.some((p) => same(p, b.sceneId, b.name))), ...this.list];
+  }
+
+  /** What to keep in a file. */
+  savedPresets(): Preset[] { return this.list; }
 
   find(id: string): Preset {
-    const p = this.list.find((x) => x.id === id);
+    const p = this.presets().find((x) => x.id === id);
     if (!p) throw new Error("that preset no longer exists");
     return p;
   }
@@ -140,27 +153,33 @@ export class SceneMemory {
 
   /** A name the scene already has is overwritten: that's how a preset is updated. */
   save(sceneId: string, name: unknown, params: ParamValues): Preset {
-    const look = lookOf(this.specs(sceneId), params), n = this.name(name);
-    const old = this.named(sceneId, n);
+    const look = lookOf(this.specs(sceneId), params), n = this.name(name), old = this.named(sceneId, n);
+    if (old?.builtin) throw new Error(`${old.name} is a built-in preset, pick another name`);
     const p: Preset = { id: old?.id ?? crypto.randomUUID?.() ?? Math.random().toString(36).slice(2), sceneId, name: n, params: look };
     this.list = old ? this.list.map((x) => (x === old ? p : x)) : [...this.list, p];
     return p;
   }
 
   rename(id: string, name: unknown) {
-    const p = this.find(id), n = this.name(name), other = this.named(p.sceneId, n);
+    const p = this.own(id), n = this.name(name), other = this.named(p.sceneId, n);
     if (other && other.id !== id) throw new Error(`there is already a preset called ${other.name}`);
     this.list = this.list.map((x) => (x === p ? { ...p, name: n } : x));
   }
 
   remove(id: string) {
-    this.find(id);
+    this.own(id);
     this.list = this.list.filter((x) => x.id !== id);
   }
 
   /** The scene's preset of that name, whatever its capitals. */
   named(sceneId: string, name: string) {
-    return this.list.find((p) => p.sceneId === sceneId && p.name.toLowerCase() === name.toLowerCase());
+    return this.presets().find((p) => same(p, sceneId, name));
+  }
+
+  private own(id: string): Preset {
+    const p = this.find(id);
+    if (p.builtin) throw new Error(`${p.name} is a built-in preset, it can't be changed`);
+    return p;
   }
 
   private name(name: unknown): string {

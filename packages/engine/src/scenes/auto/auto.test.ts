@@ -66,7 +66,27 @@ describe("auto show", () => {
     expect(makeAutoShow([])).toEqual([]);
     const [d] = makeAutoShow([fake("a", 1, newLog())]);
     expect(d!.id).toBe("auto-show");
-    expect(d!.params.map((p) => p.key)).toEqual(["scene_time", "fade_time", "variation"]);
+    expect(d!.params.map((p) => p.key)).toEqual(["scene_time", "fade_time", "variation", "order", "play-a"]);
+  });
+
+  test("scenes can be left out, also while they are on; order can be fixed; nobody left means everybody", () => {
+    const log = newLog(), order: string[] = [];
+    const pool = ["a", "b", "c", "d"].map((id) => fake(id, 0.5, log));
+    const scene = makeAutoShow(pool, { seed: 5, onSwitch: (id) => order.push(id) })[0]!.create(ctx);
+    const go = (seconds: number, p: ParamValues) => {
+      order.length = 0;
+      for (let k = 0; k < seconds * 60; k++) scene.step(DT, { scene_time: 10, fade_time: 1, variation: 0, ...p }, IN);
+      return order.slice();
+    };
+    expect(go(60, { order: "in order" }).join("")).toStartWith("abcd");
+    // whatever is on goes at once when it is switched off
+    const few = go(60, { "play-a": false, "play-c": false });
+    expect(few.length).toBeGreaterThan(3);
+    for (let i = 1; i < few.length; i++) expect([few[i - 1], few[i]].sort()).toEqual(["b", "d"]);
+    expect(go(3, { "play-a": false, "play-b": false, "play-c": false }).at(-1) ?? few.at(-1)).toBe("d");
+    expect(go(40, { "play-a": false, "play-b": false, "play-c": false })).toEqual([]); // the only one: it stays
+    const all = go(90, { "play-a": false, "play-b": false, "play-c": false, "play-d": false });
+    expect(new Set(all).size).toBe(4);
   });
 
   test("shuffled bag: all scenes before any repeat, never back to back", () => {

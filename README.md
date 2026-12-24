@@ -14,7 +14,7 @@ WS2812B LED strips on a real tree, driven by an ESP32. A calibration step uses a
 
 > **Clips scene:** upload videos under *Your clips* in the portal and press ▶. The server shrinks them with ffmpeg to 48 rows of colour at up to 30 fps and separates the sound, which the portal plays in sync. They live in `clips/` in the data dir (about 25 MB a minute); the original isn't kept. The view settings carry over from clip to clip.
 
-> **Settings and presets:** every scene comes back the way you left it (`state.json` in the data dir), also after a restart or when Home Assistant picks it. *Presets* saves named looks per scene (`presets.json`); *Default* goes back to the built-in one, and the arrow next to a changed parameter resets just that one. The auto show uses its own variations of the defaults. Where you're watching from is shared by Doom, Clips and Bad Apple and isn't part of a preset.
+> **Settings and presets:** every scene comes back the way you left it (`state.json` in the data dir), also after a restart or when Home Assistant picks it. *Presets* holds the looks a scene comes with (`packages/engine/src/scenes/looks.ts`, fixed) and the ones you save (`presets.json`). *Default* goes back to the scene's own settings, and the arrow next to a changed parameter resets just that one. The auto show uses its own variations of the defaults; under *Advanced* you can leave scenes out of it. Where you're watching from is shared by Doom, Clips and Bad Apple and isn't part of a preset.
 
 > **Power:** the switch next to the scene's name turns the lights off through WLED. *Output → 3D show* only stops the show and leaves WLED to its own effects.
 

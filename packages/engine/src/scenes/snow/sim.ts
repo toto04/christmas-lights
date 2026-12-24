@@ -6,6 +6,10 @@ export interface SnowParams {
   wind: number;
   cycle_time: number;
   fall_speed: number;
+  gusts?: number; // how much the wind comes and goes, 0..2 (1)
+  cover?: number; // share of the tree that ends up under snow (1)
+  avalanches?: number; // how often snow slips (1)
+  thaw?: boolean; // false: the snow stays, and keeps falling lightly (true)
 }
 
 function mulberry32(seed: number): () => number {
@@ -236,6 +240,9 @@ export class SnowSim {
   step(dt: number, p: SnowParams): void {
     this.time += dt;
     this.cyc += dt / Math.max(5, p.cycle_time);
+    // just before the thaw would start; one that is under way finishes
+    const stay = this.holdEnd - 0.03;
+    if (p.thaw === false && this.cyc > stay && this.cyc < this.holdEnd) this.cyc = stay;
     if (this.cyc >= 1) this.newCycle();
     const c = this.cyc;
 
@@ -245,15 +252,15 @@ export class SnowSim {
     this.cover = cov / this.n;
     const falling = c < this.holdEnd;
     if (falling && c > 0.06) {
-      const target = 0.96 * smooth(0.04, ACCUM_END, c);
-      this.gain = Math.min(8, Math.max(0.3, this.gain + (target - this.cover) * 2 * dt));
+      const cover = p.cover ?? 1, target = 0.96 * cover * smooth(0.04, ACCUM_END, c);
+      this.gain = Math.min(8, Math.max(cover < 1 ? 0 : 0.3, this.gain + (target - this.cover) * 2 * dt));
     }
 
     this.stepWind(dt, p);
     this.stepFlakes(dt, p);
     this.stepThaw(dt);
     this.stepHeads(dt);
-    if (falling && c > 0.1) this.maybeAvalanche(dt);
+    if (falling && c > 0.1) this.maybeAvalanche(dt, p.avalanches ?? 1);
 
     const ds = Math.exp(-dt / 0.5), df = Math.exp(-dt / 9), dw = Math.exp(-dt / 0.45), dwarm = Math.exp(-dt / 4);
     for (let i = 0; i < this.n; i++) {
@@ -270,7 +277,7 @@ export class SnowSim {
     this.gustA += dt * 0.11; this.gustB += dt * 0.037;
     // gusts build and fade: product of two slow oscillations
     const g = Math.pow(0.5 + 0.5 * Math.sin(this.gustA * 6.283 + 1), 2) * (0.5 + 0.5 * Math.sin(this.gustB * 6.283));
-    this.windVel[0] = g; // store gust for flake pass
+    this.windVel[0] = g * (p.gusts ?? 1); // store gust for flake pass
     this.windVel[1] = this.cycleDir + 0.8 * Math.sin(this.dirPh);
     this.windVel[2] = p.wind;
   }
@@ -303,7 +310,9 @@ export class SnowSim {
     const amp = wind * (0.35 + 1.1 * gust);
     const relax = 1 - Math.exp(-dt / 0.6);
     const u = [0, 0, 0];
-    const stickBase = 0.03 * this.gain;
+    // a tree that is only to be partly covered stops collecting once it is there
+    const full = p.cover !== undefined && p.cover < 1 ? Math.min(1, Math.max(0, 1 + 25 * (0.96 * p.cover - this.cover))) : 1;
+    const stickBase = 0.03 * this.gain * full;
     const front = this.frontZ();
     const rg2 = this.rg * this.rg, rs2 = this.rs * this.rs;
     for (let f = 0; f < MAX_FLAKES; f++) {
@@ -453,8 +462,8 @@ export class SnowSim {
     return s;
   }
 
-  private maybeAvalanche(dt: number) {
-    const rate = 0.45 * this.cover * this.cover; // per second
+  private maybeAvalanche(dt: number, often: number) {
+    const rate = often * 0.45 * this.cover * this.cover; // per second
     if (this.rand() > rate * dt) return;
     for (let t = 0; t < 24; t++) {
       const i = Math.floor(this.rand() * this.n);

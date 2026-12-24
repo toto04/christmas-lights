@@ -106,6 +106,6 @@ describe("liquid", () => {
 
   test("params: plain ones first, tuning marked advanced", () => {
     const plain = liquidScene.params.filter((p) => !p.advanced).map((p) => p.key);
-    expect(plain).toEqual(["fill", "slosh", "viscosity", "cycle_time", "deep_color", "surface_color"]);
+    expect(plain).toEqual(["fill", "slosh", "viscosity", "cycle_time", "deep_color", "surface_color", "foam_color", "brightness", "motion", "drain", "glass_color"]);
   });
 });

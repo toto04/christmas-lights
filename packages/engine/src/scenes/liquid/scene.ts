@@ -1,5 +1,5 @@
 // OWNER: S8. Drives the liquid (pour, slosh, drain) and turns it into LED colours.
-import { hexToLinear } from "../../color/util.ts";
+import { ColorParams } from "../../color/util.ts";
 import type { ParamValues, Rgb, Scene, SceneContext } from "../../types.ts";
 import { FlipSim, type Probe } from "./flip.ts";
 import { Hull } from "./hull.ts";
@@ -27,6 +27,7 @@ function mulberry32(seed: number): () => number {
 }
 
 type Move = "calm" | "sway" | "whirl";
+const MOVES: Move[] = ["calm", "sway", "whirl"];
 
 export class LiquidScene implements Scene {
   readonly hull: Hull;
@@ -53,10 +54,11 @@ export class LiquidScene implements Scene {
   private pourDir = 0; private pourAcc = 0;
   private readonly dTh = new Float32Array(DRIPS); private readonly dZ = new Float32Array(DRIPS).fill(-1);
   private readonly dV = new Float32Array(DRIPS); private readonly dWait = new Float32Array(DRIPS);
+  private motion: unknown = "mixed"; private emptying = false;
   // look
   private ph1 = 0; private ph2 = 0; private ph3 = 0;
-  private deepHex = ""; private surfHex = ""; private deep: Rgb = [0, 0, 0]; private surf: Rgb = [0, 0, 0];
-  private foamGain = 1; private causticGain = 1; private lineGain = 1;
+  private readonly colors = new ColorParams(); private deep: Rgb = [0, 0, 0]; private surf: Rgb = [0, 0, 0]; private white: Rgb = [1, 1, 1]; private glass: Rgb = [0, 0, 0];
+  private foamGain = 1; private causticGain = 1; private lineGain = 1; private wetGain = 1; private gain = 1;
 
   constructor(ctx: SceneContext, seed = 20261225) {
     this.rand = mulberry32(seed);
@@ -100,16 +102,22 @@ export class LiquidScene implements Scene {
     const fill = clamp(p.fill as number, 0.05, 0.92), slosh = p.slosh as number, visc = clamp(p.viscosity as number, 0, 1);
     const T = Math.max(20, p.cycle_time as number), g = p.gravity as number;
     this.foamGain = p.foam as number; this.causticGain = p.caustics as number; this.lineGain = p.surface_glow as number;
-    if (p.deep_color !== this.deepHex) this.deep = hexToLinear((this.deepHex = p.deep_color as string));
-    if (p.surface_color !== this.surfHex) this.surf = hexToLinear((this.surfHex = p.surface_color as string));
+    this.wetGain = p.wet as number; this.gain = p.brightness as number;
+    this.deep = this.colors.get(p, "deep_color"); this.surf = this.colors.get(p, "surface_color");
+    this.white = this.colors.get(p, "foam_color"); this.glass = this.colors.get(p, "glass_color");
+    if (p.motion !== this.motion) { this.motion = p.motion; this.moveLeft = 0; }
 
     // ---- cycle ----
     this.t += dt;
-    if (this.t >= T) this.t %= T;
-    const { hull, sim } = this, t = this.t, H = hull.z1 - 0.2 - hull.z0;
+    if (this.t >= T) { this.t %= T; this.emptying = false; }
+    const { hull, sim } = this, H = hull.z1 - 0.2 - hull.z0;
     // first pour to a level where the surface is still wide and the waves are big, later a top-up
     const pour = clamp(0.19 * T, 8, 24), drain = clamp(0.2 * T, 8, 24), drainAt = T - drain;
     const topUp = clamp(0.07 * T, 3, 8), topUpAt = pour + 0.58 * (drainAt - pour);
+    // told to stay full, the clock waits just before the drain; one that is under way finishes
+    if (p.drain === false && !this.emptying) this.t = Math.min(this.t, drainAt - 1e-6);
+    const t = this.t;
+    this.emptying = t >= drainAt;
     const pouring = t < pour, draining = t >= drainAt;
     const volFull = hull.volumeBelow(hull.z0 + fill * H), volFirst = hull.volumeBelow(hull.z0 + FIRST_POUR * fill * H);
     if (pouring) { const x = t / pour; this.targetVolume = volFirst * x * (1.2 - 0.2 * x); }
@@ -121,7 +129,9 @@ export class LiquidScene implements Scene {
     // ---- forces ----
     const lively = draining ? 0.35 : pouring ? 0.5 * smooth(0.3, 1, t / pour) : 1;
     this.steerGravity(dt, slosh * lively, g);
-    const twist = draining ? clamp((3.4 - this.spin) * 2.5, 0, 5) * Math.min(1, slosh + 0.3) : 0;
+    const swirl = p.swirl as number, pool = p.whirlpool as number;
+    const twist = draining ? pool * clamp((3.4 - this.spin) * 2.5, 0, 5) * Math.min(1, slosh + 0.3)
+      : Math.abs(swirl) > 1e-3 ? lively * clamp((2.5 * swirl - this.spin) * 2, -5, 5) : 0;
     sim.step(dt, this.ax, this.ay, -g, twist, 7, 0.96 - 0.96 * visc * visc, 0.02 + 1.5 * visc * visc);
 
     // ---- what the LEDs need ----
@@ -164,7 +174,8 @@ export class LiquidScene implements Scene {
     const { sim, hull, rand } = this;
     this.moveLeft -= dt;
     if (this.moveLeft <= 0) {
-      const next: Move = this.move !== "calm" ? "calm" : this.lastMove === "sway" ? (rand() < 0.75 ? "whirl" : "sway") : rand() < 0.75 ? "sway" : "whirl";
+      let next: Move = this.move !== "calm" ? "calm" : this.lastMove === "sway" ? (rand() < 0.75 ? "whirl" : "sway") : rand() < 0.75 ? "sway" : "whirl";
+      next = MOVES.find((m) => m === this.motion) ?? next;
       if (next !== "calm") this.lastMove = next;
       this.move = next;
       this.moveLeft = next === "calm" ? 1.5 + 2 * rand() : 4.5 + 3.5 * rand();
@@ -266,8 +277,8 @@ export class LiquidScene implements Scene {
   }
 
   sample(out: Float32Array): void {
-    const { deep, surf, z, liquid, foam, wet, th, rad, hull, ph1, ph2, ph3, foamGain, causticGain, lineGain } = this;
-    const [dr, dg, db] = deep, [sr, sg, sb] = surf;
+    const { deep, surf, z, liquid, foam, wet, th, rad, hull, ph1, ph2, ph3, foamGain, causticGain, lineGain, wetGain, gain } = this;
+    const [dr, dg, db] = deep, [sr, sg, sb] = surf, [wr, wg, wb] = this.white, [er, eg, eb] = this.glass;
     for (let i = 0; i < this.n; i++) {
       const zi = z[i]!, d = this.levelAt(i) - zi;
       const under = smooth(-0.04, 0.05, d), f = liquid[i]!, fo = foam[i]!;
@@ -283,10 +294,10 @@ export class LiquidScene implements Scene {
       const loose = (1 - under) * smooth(0.12, 0.5, f);
       const white = foamGain * smooth(0.12, 0.6, fo) * Math.max(loose, under * near * near, line);
       const s = 1.1 * line + 0.8 * loose;
-      R += s * sr + 1.1 * white; G += s * sg + 1.1 * white; B += s * sb + 1.1 * white;
+      R += s * sr + 1.1 * white * wr; G += s * sg + 1.1 * white * wg; B += s * sb + 1.1 * white * wb;
       // wet glass
-      const film = (1 - under) * wet[i]! * wet[i]! * 0.17;
-      R += film * (dr + 0.3 * sr); G += film * (dg + 0.3 * sg); B += film * (db + 0.3 * sb);
+      const film = (1 - under) * wet[i]! * wet[i]! * 0.17 * wetGain, dry = (1 - under) * (1 - Math.min(1, loose));
+      R += film * (dr + 0.3 * sr) + dry * er; G += film * (dg + 0.3 * sg) + dry * eg; B += film * (db + 0.3 * sb) + dry * eb;
       for (let k = 0; k < DRIPS; k++) {
         const dz = zi - this.dZ[k]! - hull.z0;
         if (this.dZ[k]! < 0 || dz < -0.09 || dz > 0.3) continue;
@@ -294,9 +305,10 @@ export class LiquidScene implements Scene {
         if (da > Math.PI) da = TAU - da;
         const w = (da * r) / 0.09;
         if (w > 2) continue;
-        const v = (1 - under) * 0.55 * Math.exp(-w * w) * (dz < 0 ? 1 + dz / 0.09 : 1 - dz / 0.3);
+        const v = (1 - under) * 0.55 * wetGain * Math.exp(-w * w) * (dz < 0 ? 1 + dz / 0.09 : 1 - dz / 0.3);
         R += v * sr; G += v * sg; B += v * sb;
       }
+      R *= gain; G *= gain; B *= gain;
       // the output stage tone-maps per channel, which bleaches bright colours: pre-shape so the hue survives
       const m = 1 + Math.max(R, G, B);
       out[3 * i] = R / (m - R); out[3 * i + 1] = G / (m - G); out[3 * i + 2] = B / (m - B);

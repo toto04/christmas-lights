@@ -1,5 +1,6 @@
 // Scene registry. Every group is already wired in: scene tasks only fill their own folder's array.
 import type { SceneDef } from "../types.ts";
+import { looks } from "./looks.ts";
 import { makeAutoShow } from "./auto/index.ts";
 import { badAppleScenes } from "./bad-apple/index.ts";
 import { clipScenes } from "./clips/index.ts";
@@ -19,4 +20,5 @@ const pool: SceneDef[] = [
 ];
 
 /** The first scene is the default when nothing is saved: the auto show. Clips, Bad Apple and Doom stay out of it: they want a viewer in one spot, for minutes. */
-export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene, ...clipScenes, ...badAppleScenes, ...doomScenes];
+export const scenes: SceneDef[] = [...makeAutoShow(pool), ...pool, smokeScene, ...clipScenes, ...badAppleScenes, ...doomScenes]
+  .map((s) => (looks[s.id] ? { ...s, presets: looks[s.id] } : s));

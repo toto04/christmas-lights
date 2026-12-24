@@ -54,6 +54,29 @@ test("presets: save, update by name, rename, delete", () => {
   expect(() => m.look("one", p.id)).toThrow("no longer");
 });
 
+test("built-in presets: listed first, can be applied but not changed, never saved; an older one of yours keeps its name", () => {
+  const d = [{ id: "one", params: specs, presets: { "Slow & red": { speed: 0.2 }, Fast: { speed: 2 } } }];
+  const m = new SceneMemory(d);
+  const own = m.save("one", "Mine", { speed: 1.5 });
+  expect(m.presets().map((p) => p.name)).toEqual(["Slow & red", "Fast", "Mine"]);
+  expect(m.savedPresets()).toEqual([own]);
+  const slow = m.named("one", "slow & RED")!;
+  expect(slow.id).toBe("builtin/one/slow-red"); // stable: it is what state.json remembers
+  expect(m.look("one", slow.id)).toEqual({ speed: 0.2, on: true, tint: "#ff0000", kind: "a" });
+  m.setBase("one", slow.id);
+  expect(m.base("one")).toBe(slow.id);
+  expect(() => m.save("one", "fast", {})).toThrow("built-in");
+  expect(() => m.rename(own.id, "Fast")).toThrow("already");
+  expect(() => m.rename(slow.id, "Slower")).toThrow("can't be changed");
+  expect(() => m.remove(slow.id)).toThrow("can't be changed");
+
+  const older = new SceneMemory(d, { presets: [{ id: "x", sceneId: "one", name: "fast", params: { speed: 1.9 } }] });
+  expect(older.presets().map((p) => p.name)).toEqual(["Slow & red", "fast"]);
+  expect(older.look("one", older.named("one", "Fast")!.id).speed).toBe(1.9);
+  older.save("one", "Fast", { speed: 1.8 }); // still yours to update
+  expect(older.savedPresets()).toHaveLength(1);
+});
+
 test("float noise isn't a change", () => {
   expect(sameLook(specs, { speed: 0.1 + 0.2 }, { speed: 0.3 })).toBe(true);
 });

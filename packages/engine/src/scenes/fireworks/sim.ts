@@ -15,10 +15,17 @@ export interface FireworkParams {
   finale: boolean;
   finale_every: number; // seconds
   brightness: number;
+  kind: string; // a BurstType, or "mixed"
+  colors: string; // a key of PALETTES, or "custom"
+  sparks: number; // sparks per burst, multiplier
+  spark_life: number; // multiplier
+  rocket_speed: number; // multiplier
+  wind: number; // blows sparks around the tree
 }
 
 /** Saturated, harmonious pairs (linear RGB). At least one channel of each colour is near zero. */
-const PALETTE: [Rgb, Rgb][] = [
+type Pairs = [Rgb, Rgb][];
+const MIXED: Pairs = [
   [[1, 0.02, 0.01], [1, 0.36, 0]],
   [[1, 0, 0.45], [0.3, 0.01, 1]],
   [[0, 0.75, 1], [0.02, 0.08, 1]],
@@ -29,6 +36,14 @@ const PALETTE: [Rgb, Rgb][] = [
   [[0.6, 0, 1], [1, 0.45, 0]],
 ];
 const GOLD: Rgb = [1, 0.4, 0.03];
+/** `ember` is the colour of rockets, their tails and willows. */
+export const PALETTES: Record<string, { pairs: Pairs; ember: Rgb }> = {
+  mixed: { pairs: MIXED, ember: GOLD },
+  gold: { ember: GOLD, pairs: [[[1, 0.42, 0.02], [1, 0.12, 0]], [[1, 0.5, 0.08], [1, 0.3, 0]], [[1, 0.2, 0], [1, 0.48, 0.05]]] },
+  "red & green": { ember: GOLD, pairs: [[[1, 0.02, 0.01], [0.03, 1, 0.05]], [[0.03, 1, 0.05], [1, 0.36, 0]], [[1, 0.01, 0.03], [1, 0.4, 0.03]]] },
+  ice: { ember: [0.35, 0.7, 1], pairs: [[[0, 0.6, 1], [0.02, 0.06, 1]], [[0.1, 0.85, 1], [0, 0.3, 1]], [[0.02, 0.1, 1], [0.3, 0.8, 1]]] },
+  pink: { ember: [1, 0.25, 0.2], pairs: [[[1, 0, 0.35], [0.45, 0.01, 1]], [[1, 0.1, 0.3], [1, 0.3, 0.05]], [[0.6, 0, 1], [1, 0.02, 0.5]]] },
+};
 const GLITTER: Rgb = [1, 0.85, 0.55];
 
 export const MAX_SPARKS = 1600;
@@ -41,6 +56,13 @@ const G = 0.55; // tree units / s^2 at gravity = 1
 const FIRST_FINALE = 47, FINALE_BUILD = 13, FINALE_REST = 4;
 
 export class FireworksSim {
+  // look, taken from the parameters every step
+  private pairs = MIXED;
+  private ember = GOLD;
+  private kindWanted = -1; // index into BURST_TYPES, -1 = mixed
+  private sparks = 1;
+  private sparkLife = 1;
+
   // sparks (structure of arrays, dense: 0..count-1 alive)
   count = 0;
   private readonly px = new Float32Array(MAX_SPARKS);
@@ -184,7 +206,7 @@ export class FireworksSim {
     this.px[i] = x; this.py[i] = y; this.pz[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.cr[i] = color[0]; this.cg[i] = color[1]; this.cb[i] = color[2];
-    this.power[i] = power; this.life[i] = life; this.radius[i] = radius;
+    this.power[i] = power; this.life[i] = kind === EMBER || kind === FLASH ? life : life * this.sparkLife; this.radius[i] = radius;
     this.drag[i] = drag; this.heavy[i] = heavy; this.linger[i] = linger;
   }
 
@@ -195,13 +217,14 @@ export class FireworksSim {
   }
 
   private pickPair(): number {
-    let p = Math.floor(this.rnd() * PALETTE.length);
-    if (p === this.lastPair) p = (p + 1 + Math.floor(this.rnd() * (PALETTE.length - 1))) % PALETTE.length;
+    let p = Math.floor(this.rnd() * this.pairs.length);
+    if (p === this.lastPair) p = (p + 1 + Math.floor(this.rnd() * (this.pairs.length - 1))) % this.pairs.length;
     return (this.lastPair = p);
   }
 
   private pickType(): number {
     const weights = [0.3, 0.18, 0.18, 0.17, 0.17];
+    if (this.kindWanted >= 0) return this.kindWanted;
     let t = this.lastType;
     for (let tries = 0; tries < 4 && t === this.lastType; tries++) {
       let r = this.rnd();
@@ -230,17 +253,17 @@ export class FireworksSim {
 
   /** Explode at (x, y, z). `size` is the burst radius. */
   burst(type: BurstType, x: number, y: number, z: number, size: number, pair = 0): void {
-    const [a, b] = PALETTE[pair % PALETTE.length]!;
+    const [a, b] = this.pairs[pair % this.pairs.length]!;
     // outward normal of the tree surface here, and two tangents
     const nl = Math.hypot(x - this.cx, y - this.cy) || 1;
     const nx = (x - this.cx) / nl, ny = (y - this.cy) / nl;
     const spin = this.rnd() * 2 * Math.PI;
-    this.add(FLASH, x, y, z, 0, 0, 0, type === "willow" ? GOLD : a, 2.5, 0.22, size * 0.55, 1, 0, 0.6);
+    this.add(FLASH, x, y, z, 0, 0, 0, type === "willow" ? this.ember : a, 2.5, 0.22, size * 0.55, 1, 0, 0.6);
     if (type === "ring") {
       // ring lying roughly along the tree surface, tilted a little; an inner ring in the partner colour
       const tilt = this.range(-0.5, 0.5);
       for (let ring = 0; ring < 2; ring++) {
-        const n = ring ? 18 : 40, s = size * (ring ? 0.5 : 1.05), drag = 2.4;
+        const n = Math.round((ring ? 18 : 40) * this.sparks), s = size * (ring ? 0.5 : 1.05), drag = 2.4;
         for (let k = 0; k < n; k++) {
           const q = spin + (2 * Math.PI * k) / n;
           const u = Math.cos(q) * s * drag, w = Math.sin(q) * s * drag;
@@ -251,7 +274,7 @@ export class FireworksSim {
       return;
     }
     const willow = type === "willow", crackle = type === "crackle";
-    const n = willow ? 56 : type === "double" ? 80 : crackle ? 110 : 90;
+    const n = Math.round((willow ? 56 : type === "double" ? 80 : crackle ? 110 : 90) * this.sparks);
     for (let k = 0; k < n; k++) {
       // Fibonacci sphere: even coverage without clumps
       const uz = 1 - (2 * (k + 0.5)) / n, ur = Math.sqrt(1 - uz * uz), q = spin + k * 2.39996;
@@ -261,7 +284,7 @@ export class FireworksSim {
       const core = type === "double" && k % 3 === 0;
       const s = size * (willow ? 0.85 : core ? 0.5 : 1) * this.range(0.75, 1.1) * drag;
       if (willow) {
-        this.add(SPARK, x, y, z, dx * s, dy * s, uz * s + 0.12, GOLD, this.range(1.5, 3.5), this.range(2.6, 3.8), 0.1, drag, 1.5, 2.6);
+        this.add(SPARK, x, y, z, dx * s, dy * s, uz * s + 0.12, this.ember, this.range(1.5, 3.5), this.range(2.6, 3.8), 0.1, drag, 1.5, 2.6);
       } else if (crackle) {
         this.add(CRACKLER, x, y, z, dx * s, dy * s, uz * s, a, this.range(2, 6), this.range(0.6, 1.4), 0.1, drag, 0.7, 0.7);
       } else {
@@ -278,9 +301,9 @@ export class FireworksSim {
   }
 
   private secondBurst(x: number, y: number, z: number, size: number, pair: number): void {
-    const b = PALETTE[pair % PALETTE.length]![1];
+    const b = this.pairs[pair % this.pairs.length]![1];
     this.add(FLASH, x, y, z, 0, 0, 0, b, 3, 0.2, size * 0.45, 1, 0, 0.6);
-    const n = 48, spin = this.rnd() * 6.28;
+    const n = Math.round(48 * this.sparks), spin = this.rnd() * 6.28;
     for (let k = 0; k < n; k++) {
       const uz = 1 - (2 * (k + 0.5)) / n, ur = Math.sqrt(1 - uz * uz), q = spin + k * 2.39996;
       const s = size * 0.8 * this.range(0.8, 1.1) * 2.1;
@@ -327,25 +350,35 @@ export class FireworksSim {
     }
   }
 
+  /** Colours for palette "custom". */
+  setCustom(a: Rgb, b: Rgb): void {
+    this.custom = { pairs: [[a, b], [b, a]], ember: a };
+  }
+  private custom = PALETTES.gold!;
+
   step(dt: number, p: FireworkParams): void {
     this.time += dt;
+    ({ pairs: this.pairs, ember: this.ember } = PALETTES[p.colors] ?? this.custom);
+    this.kindWanted = BURST_TYPES.indexOf(p.kind as BurstType);
+    this.sparks = p.sparks;
+    this.sparkLife = p.spark_life;
     this.schedule(dt, p);
 
     for (const r of this.rockets) {
       if (!r.on) continue;
-      r.t += dt;
+      r.t += dt * p.rocket_speed;
       const u = Math.min(1, r.t / r.dur);
       r.z = this.z0 + (r.zEnd - this.z0) * (1 - (1 - u) ** 1.6); // decelerates towards the apex
       const angle = r.angle + r.spin * (1 - u) + 0.05 * Math.sin(r.t * 17);
       const rr = this.surfaceRadius(r.z, angle) * 0.92;
       const x = this.cx + rr * Math.cos(angle), y = this.cy + rr * Math.sin(angle);
       // flickering gold head and a tail of short-lived embers
-      this.splat(x, y, r.z, 0.16, GOLD, this.range(2, 4.5), 0.8);
+      this.splat(x, y, r.z, 0.16, this.ember, this.range(2, 4.5), 0.8);
       r.tail -= dt;
       while (r.tail <= 0) {
         r.tail += 1 / 45;
         this.add(EMBER, x, y, r.z, this.range(-0.12, 0.12), this.range(-0.12, 0.12), this.range(-0.25, 0),
-          GOLD, this.range(0.6, 2), this.range(0.2, 0.55), 0.11, 2, 0.6, 1);
+          this.ember, this.range(0.6, 2), this.range(0.2, 0.55), 0.11, 2, 0.6, 1);
       }
       if (u >= 1) {
         r.on = false;
@@ -358,7 +391,7 @@ export class FireworksSim {
       if (e.t < 0) this.secondBurst(e.x, e.y, e.z, p.burst_size, e.pair);
     }
 
-    const g = G * p.gravity * dt;
+    const g = G * p.gravity * dt, blow = 0.8 * p.wind * dt;
     for (let i = this.count - 1; i >= 0; i--) {
       const age = (this.age[i]! += dt);
       const kind = this.kind[i]!;
@@ -377,6 +410,11 @@ export class FireworksSim {
       this.vx[i]! *= slow;
       this.vy[i]! *= slow;
       this.vz[i] = this.vz[i]! * slow - g * this.heavy[i]!;
+      if (blow !== 0 && kind !== FLASH) {
+        const rx = this.px[i]! - this.cx, ry = this.py[i]! - this.cy, rr = Math.hypot(rx, ry) || 1;
+        this.vx[i]! -= (blow * ry) / rr;
+        this.vy[i]! += (blow * rx) / rr;
+      }
       let x = this.px[i]! + this.vx[i]! * dt, y = this.py[i]! + this.vy[i]! * dt;
       const z = (this.pz[i]! += this.vz[i]! * dt);
       if (kind !== FLASH && z < this.z0 - 0.2) {
@@ -464,16 +502,16 @@ export class FireworksSim {
     nowTau.fill(0);
   }
 
-  sample(out: Float32Array, brightness: number): void {
+  sample(out: Float32Array, brightness: number, skyGlow = 1, sky3: Rgb = [0.12, 0.2, 1]): void {
     const glow = this.glow, pos = this.ctx.positions;
     for (let l = 0; l < this.ctx.count; l++) {
       const o = 3 * l;
-      // night sky: very dim blue, slowly breathing, a little lighter towards the top
-      const sky = 0.022 + 0.012 * ((pos[o + 2]! - this.z0) / this.height) +
-        0.006 * Math.sin(this.time * 0.4 + 4 * pos[o]! + 3 * pos[o + 1]!);
-      const r = glow[o]! * brightness + sky * 0.12;
-      const g = glow[o + 1]! * brightness + sky * 0.2;
-      const b = glow[o + 2]! * brightness + sky;
+      // night sky: very dim, slowly breathing, a little lighter towards the top
+      const sky = skyGlow * (0.022 + 0.012 * ((pos[o + 2]! - this.z0) / this.height) +
+        0.006 * Math.sin(this.time * 0.4 + 4 * pos[o]! + 3 * pos[o + 1]!));
+      const r = glow[o]! * brightness + sky * sky3[0];
+      const g = glow[o + 1]! * brightness + sky * sky3[1];
+      const b = glow[o + 2]! * brightness + sky * sky3[2];
       // The output stage tone-maps each channel (x / (1 + x)), which bleaches bright colours to white.
       // Pre-shape so the result is c / (1 + max): same highlight roll-off, hue kept.
       const m = 1 + Math.max(r, g, b);

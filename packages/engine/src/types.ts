@@ -103,13 +103,15 @@ export interface SceneDef {
   name: string;
   description?: string;
   params: ParamSpec[];
+  /** Looks it comes with: name → what differs from the defaults (see scenes/looks.ts). */
+  presets?: Record<string, ParamValues>;
   /** Its scenes have a picture(), projected with the parameters of scenes/projection.ts. */
   projected?: boolean;
   create(ctx: SceneContext): Scene;
 }
 
 /** Serializable subset of SceneDef sent to browsers. */
-export type SceneInfo = Omit<SceneDef, "create">;
+export type SceneInfo = Omit<SceneDef, "create" | "presets">;
 
 // ---------- Output stage ----------
 
