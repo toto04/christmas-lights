@@ -37,7 +37,7 @@ export function mockConnect(onMessage: (m: ServerMsg) => void, onFrame: (rgb: Ui
   const frame = new Uint8Array(coords.leds.length * 3);
   const hue = (h: number) => [0, 2, 4].map((o) => Math.max(0, Math.min(1, Math.abs(((h * 6 + o) % 6) - 3) - 1)));
   setInterval(() => {
-    if (!state.streaming) return frame.fill(0), onFrame(frame);
+    if (!state.streaming || !state.wled.on) return frame.fill(0), onFrame(frame);
     const t = performance.now() / 1000, p = state.params as Record<string, number | string | boolean>;
     for (const l of coords.leds) {
       const k = state.sceneId === "solid" ? 0 : Number(p.scale) * (p.axis === "angle" ? Math.atan2(l.y, l.x) / 6.28 : l.z);
@@ -56,6 +56,7 @@ export function mockConnect(onMessage: (m: ServerMsg) => void, onFrame: (rgb: Ui
       else if (m.type === "renamePreset") memory.rename(m.id, m.name);
       else if (m.type === "deletePreset") memory.remove(m.id);
       else if (m.type === "setStreaming") state.streaming = m.on;
+      else if (m.type === "setPower") state.wled = { ...state.wled, on: m.on };
       else if (m.type === "setOutput") Object.assign(state.output, m.output);
       else return;
       push();

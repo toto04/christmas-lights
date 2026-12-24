@@ -5,7 +5,7 @@
 
 import { hexToLinear } from "../../color/util.ts";
 import type { Rgb, SceneDef } from "../../types.ts";
-import { BoxSampler, PictureOut, Projection, num, viewOf } from "../projection.ts";
+import { BoxSampler, PictureOut, Projection, num, viewOf, viewerParams } from "../projection.ts";
 import { type Clip, loadClip } from "./clip.ts";
 
 export { encodeClip, parseClip, placeholderClip, setClipLoader, type Clip } from "./clip.ts";
@@ -21,13 +21,11 @@ export const badAppleScene: SceneDef = {
     "Set \"View from\" to where you're watching from; the song plays here, in step.",
   projected: true,
   params: [
-    num("azimuth", "View from", 0, 360, 45, 1, { unit: "°" }),
-    num("elevation", "View height", -20, 60, 10, 1, { unit: "°" }),
+    ...viewerParams,
     num("zoom", "Zoom", 0.5, 2, 1, 0.05),
     num("far_side", "Far side", 0, 1, 1, 0.05),
     { key: "invert", label: "Invert", type: "boolean", default: false },
     { key: "light_color", label: "Light colour", type: "color", default: "#fff2e0" },
-    num("distance", "Viewing distance", 1.5, 20, 4.8, 0.1, { advanced: true }),
     num("lift", "Picture height", -0.5, 0.5, 0, 0.01, { advanced: true }),
     num("speed", "Playback speed", 0.25, 2, 1, 0.05, { advanced: true }),
     { key: "dark_color", label: "Dark colour", type: "color", default: "#000000", advanced: true },

@@ -11,6 +11,7 @@ button:disabled { opacity: .38; cursor: default; }
 svg.i { width: 18px; height: 18px; display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; flex: none; }
 .muted { color: var(--muted); }
+#panel .note { font-size: 13px; color: var(--muted); }
 a { color: var(--link); }
 
 /* ---- the frame: tree, what's on, scenes, settings ---- */

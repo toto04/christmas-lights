@@ -32,6 +32,7 @@ interface ParamBase {
   key: string;
   label: string;
   advanced?: boolean; // hidden behind an "advanced" toggle in the UI
+  shared?: boolean; // one value for all the scenes that have it (where the viewer is). Not part of presets.
 }
 export type ParamSpec =
   | (ParamBase & { type: "number"; min: number; max: number; step?: number; default: number; unit?: string })

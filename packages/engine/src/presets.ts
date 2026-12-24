@@ -6,7 +6,7 @@ export interface Preset {
   id: string;
   sceneId: string;
   name: string;
-  params: ParamValues; // every parameter except clips, so that a later change of defaults leaves the look alone
+  params: ParamValues; // every parameter except clips and shared ones, so that a later change of defaults leaves the look alone
 }
 
 export interface SavedScene {
@@ -53,9 +53,9 @@ export function sameValue(s: ParamSpec, a: ParamValue | undefined, b: ParamValue
   return a === b;
 }
 
-/** Everything a preset holds, complete. Which clip is on isn't part of a look. */
+/** Everything a preset holds, complete. Which clip is on and where the viewer stands aren't part of a look. */
 export function lookOf(specs: ParamSpec[], params?: ParamValues): ParamValues {
-  const own = specs.filter((s) => s.type !== "clip");
+  const own = specs.filter((s) => s.type !== "clip" && !s.shared);
   return { ...defaults(own), ...cleanParams(own, params) };
 }
 
@@ -69,12 +69,16 @@ const isPreset = (p: any): p is Preset =>
 
 export class SceneMemory {
   private scenes = new Map<string, SavedScene>();
+  private common: ParamValues = {}; // shared parameters that differ from their default
   private list: Preset[] = [];
 
   /** Anything unusable in the saved data is dropped; what belongs to scenes this version doesn't have is kept. */
-  constructor(private defs: { id: string; params: ParamSpec[] }[], saved: { scenes?: unknown; presets?: unknown } = {}) {
+  constructor(private defs: { id: string; params: ParamSpec[] }[], saved: { scenes?: unknown; shared?: unknown; presets?: unknown } = {}) {
     for (const [id, s] of Object.entries((saved.scenes ?? {}) as Record<string, SavedScene>))
       if (s?.params && typeof s.params === "object") this.scenes.set(id, { params: s.params, ...(typeof s.preset === "string" && { preset: s.preset }) });
+    if (saved.shared && typeof saved.shared === "object") this.common = { ...(saved.shared as ParamValues) };
+    // files from before parameters were shared have them in the scenes
+    else for (const d of defs) Object.assign(this.common, cleanParams(d.params.filter((s) => s.shared), this.scenes.get(d.id)?.params));
     if (Array.isArray(saved.presets)) this.list = saved.presets.filter(isPreset);
   }
 
@@ -88,13 +92,21 @@ export class SceneMemory {
 
   remember(sceneId: string, params: ParamValues) {
     const specs = this.specs(sceneId), all = cleanParams(specs, params), changed: ParamValues = {};
-    for (const s of specs) if (all[s.key] !== undefined && !sameValue(s, all[s.key], s.default)) changed[s.key] = all[s.key]!;
+    for (const s of specs) {
+      const v = all[s.key], to = s.shared ? this.common : changed;
+      if (v === undefined) continue;
+      if (sameValue(s, v, s.default)) delete to[s.key]; else to[s.key] = v;
+    }
     this.scenes.set(sceneId, { ...this.scenes.get(sceneId), params: changed });
   }
 
   /** What to start the scene with, on top of its defaults. */
   recall(sceneId: string): ParamValues {
-    return cleanParams(this.specs(sceneId), this.scenes.get(sceneId)?.params);
+    const specs = this.specs(sceneId);
+    return {
+      ...cleanParams(specs.filter((s) => !s.shared), this.scenes.get(sceneId)?.params),
+      ...cleanParams(specs.filter((s) => s.shared), this.common),
+    };
   }
 
   /** The preset the scene's parameters started from; null: its defaults. */
@@ -109,6 +121,7 @@ export class SceneMemory {
   }
 
   savedScenes(): Record<string, SavedScene> { return Object.fromEntries(this.scenes); }
+  savedShared(): ParamValues { return { ...this.common }; }
 
   // ----- presets -----
 
@@ -145,13 +158,15 @@ export class SceneMemory {
     this.list = this.list.filter((x) => x.id !== id);
   }
 
-  private named(sceneId: string, name: string) {
+  /** The scene's preset of that name, whatever its capitals. */
+  named(sceneId: string, name: string) {
     return this.list.find((p) => p.sceneId === sceneId && p.name.toLowerCase() === name.toLowerCase());
   }
 
   private name(name: unknown): string {
     const n = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, PRESET_NAME_MAX).trim() : "";
     if (!n) throw new Error("a preset needs a name");
+    if (n.toLowerCase() === "default") throw new Error("Default is the scene's own look, pick another name");
     return n;
   }
 }

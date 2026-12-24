@@ -52,6 +52,7 @@ export type ClientMsg =
   | { type: "renamePreset"; id: string; name: string }
   | { type: "deletePreset"; id: string }
   | { type: "setStreaming"; on: boolean }
+  | { type: "setPower"; on: boolean } // the lights themselves, through WLED
   | { type: "setOutput"; output: Partial<OutputSettings> }
   | { type: "picture"; on: boolean } // send this client the flat picture of projected scenes, next to the preview frames
   | { type: "input"; gravity?: Vec3; mic?: number; tap?: Vec3 } // stretch
@@ -68,7 +69,8 @@ export type ClientMsg =
 //   POST /api/cal-log       <- recording of a calibration walk (calibration/live-log.ts), saved under data/cal-logs/
 //   GET  /api/coords.csv    -> GIFT CSV "x,y,z" per line
 //   GET  /api/state         -> ServerState
-//   POST /api/scene         <- { id }
+//   POST /api/scene         <- { id, preset? }: preset is a name; "Default" for the scene's defaults, without it the scene is as it was
+//   POST /api/power         <- { on }: the lights themselves, through WLED
 //   POST /api/streaming     <- { on }
 //   GET  /api/audio/<name>  -> the soundtrack named by SceneMedia.audio (range requests)
 //   GET  /api/clips         -> ClipInfo[]

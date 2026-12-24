@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { type ClientMsg, type Coords, Engine, type ParamSpec, type Preset, decodePicture, sampleTree } from "@xmas/engine";
+import { type ClientMsg, type Coords, Engine, type ParamSpec, type Preset, SceneMemory, decodePicture, sampleTree } from "@xmas/engine";
 import { createApp } from "./app.ts";
 import { startWledPoll } from "./wled.ts";
 
@@ -230,6 +230,72 @@ test("scenes keep their parameters, presets are saved, applied across scenes, up
     await send({ type: "savePreset", sceneId: "one", name: "Fast", params: { speed: 5 } }); // undo
     expect(now()).toEqual(["one", 5, presets[0]!.id]);
     ws.close();
+  } finally {
+    a.stop();
+  }
+});
+
+test("the power switch: the stream stops before WLED goes off, stays off, and comes back with it", async () => {
+  // like the real one: a frame that arrives while it is off lights it up
+  let on = true, broken = false, relit = 0, sent = 0;
+  const box = Bun.serve({ port: 0, async fetch(req) {
+    if (broken) return new Response("no", { status: 500 });
+    if (req.method === "POST") on = ((await req.json()) as { on: boolean }).on;
+    return Response.json({ on });
+  } });
+  let a: ReturnType<typeof createApp>;
+  const wled = startWledPoll(`localhost:${box.port}`, (s) => a.setWled(s), 30);
+  a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", power: wled.setPower,
+    ddp: { send: () => { sent++; if (!on) relit++; } } });
+  const power = (v: boolean) => fetch(`http://localhost:${a.port}/api/power`, { method: "POST", body: JSON.stringify({ on: v }) });
+  try {
+    await Bun.sleep(150);
+    expect(sent).toBeGreaterThan(0);
+    expect((await (await power(false)).json()).wled).toEqual({ reachable: true, on: false });
+    sent = 0;
+    await Bun.sleep(200);
+    expect([on, sent, relit]).toEqual([false, 0, 0]);
+    expect((await (await power(true)).json()).wled.on).toBe(true);
+    await Bun.sleep(100);
+    expect(on && sent > 0).toBe(true);
+    broken = true;
+    const r = await power(false);
+    expect([r.status, (await r.json()).error]).toEqual([400, "the lights didn't answer, try again"]);
+    expect(wled.status().on).toBe(true); // still on, so the show goes on
+  } finally {
+    wled.stop(); a.stop(); await box.stop(true);
+  }
+});
+
+test("a WLED that is off isn't lit by a server that starts", async () => {
+  let sent = 0;
+  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", power: async () => {}, ddp: { send: () => { sent++; } } });
+  try {
+    await Bun.sleep(100);
+    a.setWled({ reachable: true, on: false });
+    await Bun.sleep(100);
+    expect(sent).toBe(0);
+    a.setWled({ reachable: true, on: true });
+    await Bun.sleep(100);
+    expect(sent).toBeGreaterThan(0);
+  } finally {
+    a.stop();
+  }
+});
+
+test("POST /api/scene can name a preset", async () => {
+  const real = sampleTree([20]);
+  const params: ParamSpec[] = [{ key: "speed", label: "Speed", type: "number", min: 0, max: 10, default: 1 }];
+  const e = new Engine({ coords: real, scenes: ["one", "two"].map((id) => ({ id, name: id, params, create: () => ({ step() {}, sample() {} }) })) });
+  const memory = new SceneMemory(e.scenes);
+  memory.save("two", "Fast", { speed: 9 });
+  const a = createApp({ engine: e, coords: real, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", memory });
+  const post = async (b: unknown) => { const r = await fetch(`http://localhost:${a.port}/api/scene`, { method: "POST", body: JSON.stringify(b) }); const s = await r.json(); return [r.status, s.sceneId ?? s.error, s.params?.speed]; };
+  try {
+    expect(await post({ id: "two", preset: "nope" })).toEqual([400, "no such preset nope", undefined]);
+    expect(e.state.sceneId).toBe("one"); // refused as a whole
+    expect(await post({ id: "two", preset: "fast" })).toEqual([200, "two", 9]);
+    expect(await post({ id: "two", preset: "Default" })).toEqual([200, "two", 1]);
   } finally {
     a.stop();
   }

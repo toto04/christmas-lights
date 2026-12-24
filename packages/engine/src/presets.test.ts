@@ -48,6 +48,7 @@ test("presets: save, update by name, rename, delete", () => {
   m.rename(q.id, "OTHER");
   expect(m.find(q.id).name).toBe("OTHER");
   expect(() => m.save("one", " ", {})).toThrow("name");
+  expect(() => m.save("one", "default", {})).toThrow("another name");
   m.remove(p.id);
   expect(m.base("one")).toBeNull();
   expect(() => m.look("one", p.id)).toThrow("no longer");
@@ -64,4 +65,22 @@ test("broken saved data doesn't stop the show, unknown scenes' presets are kept"
   expect(m.recall("two")).toEqual({});
   expect(m.presets()).toEqual([future]);
   expect(new SceneMemory(defs, { presets: "what" }).presets()).toEqual([]);
+});
+
+test("where the viewer is: shared by the scenes that have it, outside presets and defaults", () => {
+  const az: ParamSpec = { key: "az", label: "From", type: "number", min: 0, max: 360, default: 45, shared: true };
+  const d = [{ id: "one", params: [...specs, az] }, { id: "two", params: [az] }, { id: "three", params: specs }];
+  const m = new SceneMemory(d);
+  m.remember("one", { speed: 0.5, az: 200 });
+  expect(m.recall("two")).toEqual({ az: 200 });
+  expect(m.recall("three")).toEqual({});
+  expect([m.savedScenes().one, m.savedShared()]).toEqual([{ params: { speed: 0.5 } }, { az: 200 }]);
+  expect("az" in m.save("one", "P", { speed: 0.5, az: 10 }).params).toBe(false);
+  expect("az" in m.look("one", null)).toBe(false);
+  expect(sameLook(d[0]!.params, { az: 1 }, { az: 2 })).toBe(true);
+  expect(new SceneMemory(d, { scenes: m.savedScenes(), shared: m.savedShared() }).recall("two")).toEqual({ az: 200 });
+  m.remember("two", { az: 45 });
+  expect(m.recall("one")).toEqual({ speed: 0.5 });
+  // saved before it was shared
+  expect(new SceneMemory(d, { scenes: { one: { params: { az: 120, speed: 2 } } } }).recall("two")).toEqual({ az: 120 });
 });

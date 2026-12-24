@@ -11,7 +11,7 @@ import { linearToSrgb } from "../color/util.ts";
 import type { ParamSpec, ParamValues, SceneContext, ScenePicture } from "../types.ts";
 
 /** Shorthand for a number parameter. */
-export const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean } = {}): ParamSpec =>
+export const num = (key: string, label: string, min: number, max: number, def: number, step: number, extra: { unit?: string; advanced?: boolean; shared?: boolean } = {}): ParamSpec =>
   ({ key, label, type: "number", min, max, step, default: def, ...extra });
 
 /** Picture fit uses these quantiles of the projected LEDs, so a few stray calibration points don't shrink it. */
@@ -144,13 +144,18 @@ export class BoxSampler {
 
 // ---------- parameters every projected scene has ----------
 
+/** Where the viewer stands: a fact about the room, so all projected scenes share it. */
+export const viewerParams: ParamSpec[] = [
+  num("azimuth", "View from", 0, 360, 45, 1, { unit: "°", shared: true }),
+  num("elevation", "View height", -20, 60, 10, 1, { unit: "°", shared: true }),
+  num("distance", "Viewing distance", 1.5, 20, 4.8, 0.1, { shared: true }),
+];
+
 /** Where the viewer stands and how the picture fits the tree. */
 export const viewParams = (zoom = 1): ParamSpec[] => [
-  num("azimuth", "View from", 0, 360, 45, 1, { unit: "°" }),
-  num("elevation", "View height", -20, 60, 10, 1, { unit: "°" }),
+  ...viewerParams,
   num("zoom", "Zoom", 0.5, 2, zoom, 0.05),
   num("far_side", "Far side", 0, 1, 1, 0.05),
-  num("distance", "Viewing distance", 1.5, 20, 4.8, 0.1, { advanced: true }),
   num("lift", "Picture height", -0.5, 0.5, 0, 0.01, { advanced: true }),
 ];
 

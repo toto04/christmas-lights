@@ -20,6 +20,8 @@ export interface AppOpts {
   webDist: string;
   ddp?: Pick<DdpSender, "send"> | null;
   streaming?: boolean;
+  /** Switches the lights themselves (WLED). With it, nothing is streamed until WLED has said that it is on. */
+  power?: (on: boolean) => Promise<void>;
   clips?: ClipLibrary;
   /** What every scene was last set to, and the presets. */
   memory?: SceneMemory;
@@ -41,6 +43,7 @@ export function createApp(opts: AppOpts) {
   let calClient: unknown = null; // socket driving the calibration
   const viewers = new Set<Bun.ServerWebSocket<undefined>>(); // looking at the flat picture
   const listeners = new Set<(s: ServerState) => void>();
+  const presetListeners = new Set<() => void>();
   const sceneInfos = () => engine.scenes.map(({ create, ...info }) => info);
 
   const specs = (sceneId: string) => engine.scenes.find((s) => s.id === sceneId)!.params;
@@ -65,6 +68,10 @@ export function createApp(opts: AppOpts) {
           const m = JSON.parse(String(raw)) as ClientMsg;
           if (m.type === "picture") {
             if (m.on) viewers.add(ws); else viewers.delete(ws);
+            return;
+          }
+          if (m.type === "setPower") {
+            setPower(!!m.on).catch((e) => ws.send(JSON.stringify({ type: "error", message: e.message } satisfies ServerMsg)));
             return;
           }
           handleMsg(m);
@@ -103,6 +110,7 @@ export function createApp(opts: AppOpts) {
   function presetsChanged() {
     broadcast({ type: "presets", presets: memory.presets() });
     opts.onPresets?.(memory.presets());
+    for (const cb of presetListeners) cb();
   }
 
   /** A scene as it was last seen. */
@@ -131,7 +139,16 @@ export function createApp(opts: AppOpts) {
   }
 
   function wledOff() {
-    return wled.on === false; // last known value, also while WLED is unreachable
+    return wled.on === false || (!!opts.power && wled.on === null); // last known value, also while WLED is unreachable
+  }
+  async function setPower(on: boolean) {
+    if (!opts.power) throw new Error("there is no WLED to switch");
+    if (!on) output(new Uint8Array(3 * coords.led_count)); // dark at once: WLED holds the last frame for a while
+    try {
+      await opts.power(on);
+    } finally {
+      changed(); // also after a failure, for the switch that was tapped
+    }
   }
   function output(frame: Uint8Array) {
     if (ddp && streaming && !wledOff()) ddp.send(frame);
@@ -250,11 +267,21 @@ export function createApp(opts: AppOpts) {
         return Response.json({ ok: true });
       }
       if (p === "/api/scene" && req.method === "POST") {
-        handleMsg({ type: "setScene", id: ((await req.json()) as { id: string }).id });
+        const { id, preset } = (await req.json()) as { id: string; preset?: string };
+        if (!engine.scenes.some((s) => s.id === id)) throw new Error(`no such scene ${id}`);
+        const isDefault = typeof preset === "string" && preset.toLowerCase() === "default";
+        const p = typeof preset === "string" ? memory.named(id, preset) : undefined;
+        if (preset !== undefined && !p && !isDefault) throw new Error(`no such preset ${preset}`);
+        handleMsg({ type: "setScene", id });
+        if (p || isDefault) handleMsg({ type: "applyPreset", id: p?.id ?? null });
         return Response.json(getState());
       }
       if (p === "/api/streaming" && req.method === "POST") {
         handleMsg({ type: "setStreaming", on: !!((await req.json()) as { on: boolean }).on });
+        return Response.json(getState());
+      }
+      if (p === "/api/power" && req.method === "POST") {
+        await setPower(!!((await req.json()) as { on: boolean }).on);
         return Response.json(getState());
       }
       if (p.startsWith("/api/audio/")) return await serveAudio(req, p.slice("/api/audio/".length));
@@ -344,11 +371,17 @@ export function createApp(opts: AppOpts) {
     getState,
     listScenes: () => engine.scenes.map((s) => ({ id: s.id, name: s.name })),
     setScene: (id) => handleMsg({ type: "setScene", id }),
+    listPresets: () => memory.presets().filter((p) => engine.scenes.some((s) => s.id === p.sceneId)),
+    applyPreset: (id) => handleMsg({ type: "applyPreset", id }),
     setStreaming: (on) => handleMsg({ type: "setStreaming", on }),
     setOutput: (o) => handleMsg({ type: "setOutput", output: o }),
     onState(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+    onPresets(cb) {
+      presetListeners.add(cb);
+      return () => presetListeners.delete(cb);
     },
   };
 

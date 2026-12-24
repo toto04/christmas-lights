@@ -7,6 +7,7 @@ import type { Looks } from "./looks.ts";
 import type { Outbox } from "./outbox.ts";
 
 const BRIGHTNESS: ParamSpec = { key: "brightness", label: "Tree brightness", type: "number", min: 0, max: 100, step: 1, default: 100 * DEFAULT_OUTPUT.brightness, unit: "%" };
+const SHOW: ParamSpec = { key: "show", label: "3D show", type: "boolean", default: true };
 const OUTPUT: ParamSpec[] = [
   { key: "exposure", label: "Exposure", type: "number", min: 0.1, max: 4, step: 0.05, default: DEFAULT_OUTPUT.exposure },
   { key: "toneMap", label: "Tone mapping", type: "select", options: ["none", "reinhard", "aces"], default: DEFAULT_OUTPUT.toneMap },
@@ -19,28 +20,32 @@ export class Panel {
   private online = true;
   private title = el("h1", { textContent: "Christmas tree" });
   private status = el("p", { id: "status", role: "status" });
-  private power = el("input", { type: "checkbox", className: "switch", title: "Show on the tree", ariaLabel: "Show on the tree" });
+  private power = el("input", { type: "checkbox", className: "switch", title: "Lights", ariaLabel: "Lights" });
   private about = el("p", { className: "muted" });
   private params = el("section", { id: "params" });
+  private spot = el("section", { id: "spot" });
   private more = el("details");
   private moreCount = el("span", { className: "count" });
   private controls = new Map<string, Control>();
   private brightness: Control;
+  private show: Control;
   private output: Map<string, Control>;
 
   constructor(bar: HTMLElement, private root: HTMLElement, private out: Outbox, private looks: Looks, private clips: HTMLDetailsElement, sound: HTMLElement) {
     this.power.setAttribute("role", "switch");
-    this.power.onchange = () => out.send({ type: "setStreaming", on: this.power.checked });
+    this.power.onchange = () => { this.power.disabled = true; out.send({ type: "setPower", on: this.power.checked }); }; // until the answer
     const restart = iconButton("restart", "Restart the scene from the beginning", () => out.send({ type: "restartScene" }));
     bar.append(el("div", { className: "now" }, this.title, this.status), sound, restart, this.power);
 
     this.brightness = control(BRIGHTNESS, (v) => out.setOutput({ brightness: Number(v) / 100 }));
     this.output = new Map(OUTPUT.map((s) => [s.key, control(s, (v) => out.setOutput({ [s.key]: v } as Partial<OutputSettings>))]));
+    this.show = control(SHOW, (v) => out.send({ type: "setStreaming", on: !!v }));
     this.more.append(el("summary", {}, "Advanced", this.moreCount));
     root.append(
       el("section", {}, this.about, this.brightness.root),
-      looks.root, this.params, clips,
-      el("details", {}, el("summary", { textContent: "Colour output" }), ...[...this.output.values()].map((c) => c.root)),
+      looks.root, this.params, this.spot, clips,
+      el("details", {}, el("summary", { textContent: "Output" }),
+        this.show.root, el("p", { className: "note", textContent: "When it's off, WLED runs its own effects." }), ...[...this.output.values()].map((c) => c.root)),
       el("nav", { className: "links", ariaLabel: "Set up the tree" },
         el("a", { href: "/calibrate.html" }, "Calibrate", el("span", { textContent: "Find where every LED is, with a phone camera" })),
         el("a", { href: "/touchup.html" }, "Touch up", el("span", { textContent: "Fix single LEDs that ended up in the wrong place" }))),
@@ -53,7 +58,9 @@ export class Panel {
 
   setState(st: ServerState) {
     this.state = st;
-    this.power.checked = st.streaming;
+    this.power.checked = st.wled.on !== false;
+    this.power.disabled = !st.wled.reachable;
+    this.show.set(st.streaming);
     this.showStatus();
     const scene = this.scenes.find((s) => s.id === st.sceneId);
     if (st.sceneId !== this.rendered) this.renderScene(scene);
@@ -69,9 +76,9 @@ export class Panel {
     const [text, kind] = !this.online ? ["Reconnecting to the server…", "bad"]
       : !s ? ["Connecting…", ""]
       : s.mode === "calibration" ? ["Paused for calibration", ""]
-      : !s.streaming ? ["Off the tree, WLED is in charge", ""]
       : !s.wled.reachable ? ["Can't reach the lights", "bad"]
-      : s.wled.on === false ? ["The lights are switched off", ""]
+      : s.wled.on === false ? ["Lights off", ""]
+      : !s.streaming ? ["3D show off, WLED is in charge", ""]
       : ["On the tree", "good"];
     if (this.status.textContent !== text) this.status.textContent = text!; // announced only when it changes
     this.status.className = kind!;
@@ -88,14 +95,19 @@ export class Panel {
       this.controls.set(p.key, c);
       return c.root;
     });
-    const all = (scene?.params ?? []).filter((p) => p.type !== "clip"), advanced = all.filter((p) => p.advanced);
+    const all = (scene?.params ?? []).filter((p) => p.type !== "clip" && !p.shared), advanced = all.filter((p) => p.advanced);
     this.more.replaceChildren(this.more.firstElementChild!, ...make(advanced));
     this.more.hidden = !advanced.length;
     this.params.replaceChildren(...make(all.filter((p) => !p.advanced)), this.more);
     this.params.hidden = !all.length;
+    const shared = (scene?.params ?? []).filter((p) => p.shared);
+    const others = this.scenes.filter((s) => s.id !== scene?.id && s.params.some((p) => p.shared)).map((s) => s.name);
+    this.spot.hidden = !shared.length;
+    this.spot.replaceChildren(el("h2", { textContent: "Where you're watching from" }),
+      el("p", { className: "note", textContent: others.length ? `Also used by ${others.join(" and ")}. Presets leave it alone.` : "" }), ...make(shared));
     // the library comes first when it's what's on
     const on = !!scene?.params.some((p) => p.type === "clip");
-    if (on) this.looks.root.before(this.clips); else this.params.after(this.clips);
+    if (on) this.looks.root.before(this.clips); else this.spot.after(this.clips);
     this.clips.open = on;
     this.root.scrollTop = 0;
   }
