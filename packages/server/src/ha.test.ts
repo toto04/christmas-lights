@@ -50,11 +50,12 @@ function fakeClient() {
   };
 }
 
-test("discovery: four retained configs with the right component, topics and options", () => {
+test("discovery: retained configs with the right component, topics and options", () => {
   const t = haTopics();
   const msgs = discoveryMessages("homeassistant", scenes, t);
   const byTopic = Object.fromEntries(msgs.map((m) => [m.topic, JSON.parse(m.payload)]));
   expect(Object.keys(byTopic).sort()).toEqual([
+    "homeassistant/binary_sensor/xmas_tree_3d/controller/config",
     "homeassistant/number/xmas_tree_3d/brightness/config",
     "homeassistant/select/xmas_tree_3d/preset/config",
     "homeassistant/select/xmas_tree_3d/scene/config",
@@ -76,11 +77,13 @@ test("discovery: four retained configs with the right component, topics and opti
   expect(bri.command_topic).toBe(t.brightnessSet);
 });
 
-test("state messages map scene id to name, streaming to ON/OFF, brightness to 0..100", () => {
+test("state messages map scene id to name, streaming and WLED to ON/OFF, brightness to 0..100", () => {
   const { ctrl } = fakeController({ streaming: false, sceneId: "fire" });
   const msgs = stateMessages(ctrl.getState(), scenes);
   const get = (topic: string) => msgs.find((m) => m.topic === topic)?.payload;
   expect(get(haTopics().showState)).toBe("OFF");
+  expect(get(haTopics().controllerState)).toBe("ON");
+  expect(stateMessages({ ...ctrl.getState(), wled: { reachable: false } }, scenes)).toContainEqual({ topic: haTopics().controllerState, payload: "OFF" });
   expect(get(haTopics().sceneState)).toBe("Fire");
   expect(get(haTopics().brightnessState)).toBe("60");
 });
@@ -124,7 +127,7 @@ test("bridge: on connect publishes availability, discovery, state and subscribes
   fc.emit("connect");
   const t = haTopics();
   expect(fc.published[0]).toEqual({ topic: t.availability, payload: "online", retain: true });
-  expect(fc.published.filter((p) => p.topic.startsWith("homeassistant/")).length).toBe(4);
+  expect(fc.published.filter((p) => p.topic.startsWith("homeassistant/")).length).toBe(5);
   expect(fc.published.every((p) => p.retain === true)).toBe(true);
   expect(fc.published.find((p) => p.topic === t.sceneState)?.payload).toBe("Rainbow");
   expect(fc.subscribed).toEqual([t.sceneSet, t.presetSet, t.showSet, t.brightnessSet, t.plug]);

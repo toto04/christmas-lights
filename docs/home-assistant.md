@@ -6,7 +6,7 @@ The server's MQTT bridge is all the tree needs. Leave the lights of the **WLED i
 - `MQTT_URL=mqtt://homeassistant.local:1883` (empty = bridge off)
 - `MQTT_USER`, `MQTT_PASS` if the broker needs them
 
-The server publishes a device **Xmas Tree 3D** via MQTT discovery (`homeassistant/...`) with a **Scene** select, a **Preset** select, a **Lights** switch and a **Show brightness** number (0–100). A scene comes back with the parameters it last had. **Preset** lists only the favourites (the star in the portal), as "Fire: Cosy", or "Fire: Default" for a scene's own look: picking one also switches to its scene. It is empty while something else is on. If you rename a preset, update the automations that use it. Availability uses an LWT, and it reconnects forever.
+The server publishes a device **Xmas Tree 3D** via MQTT discovery (`homeassistant/...`) with a **Scene** select, a **Preset** select, a **Lights** switch, a **Show brightness** number (0–100) and an **LED controller** connectivity sensor. A scene comes back with the parameters it last had. **Preset** lists only the favourites (the star in the portal), as "Fire: Cosy", or "Fire: Default" for a scene's own look: picking one also switches to its scene. It is empty while something else is on. If you rename a preset, update the automations that use it. Availability uses an LWT, and it reconnects forever.
 
 **Example automation** (lights on at sunset):
 
@@ -39,6 +39,7 @@ The LED supply (5 V 20 A) hangs on a smart plug, `switch.grillplats_plug`. These
 | the plug follows the lights | *Lights*, here or in the portal, also cuts the plug. Back on takes about 6 s. |
 | the lights follow the plug | The same when the plug is switched by hand. |
 | tell the server about the plug | Publishes `{"on": true, "watts": 17.6}`, retained, to `xmas-tree/plug`: the portal shows the watts. |
+| restart a stuck controller | The ESP32 sometimes boots without joining the Wi-Fi. If the lights are on and *LED controller* (a sensor of the device: does WLED answer the server?) is off for a minute: plug off for 10 s and on again, up to 3 times, then a notification. |
 | odd power draw | Notifies Tommaso's phone: on but under 3 W for 5 minutes, or over 40 W for a minute. |
 
 What it draws from the mains (26 Dec 2026, all LEDs white): 5.9 W dark, 13 W at level 16 of 255, 17 W at 32, 20 W at 48, 22 W at 64, 26 W at 96, and never more than 28 W: WLED's limiter holds it there. See [hardware.md](hardware.md#power) for what that says about the current.

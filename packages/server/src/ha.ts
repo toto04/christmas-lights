@@ -1,5 +1,5 @@
 // OWNER: T08. Home Assistant bridge over MQTT discovery.
-// Device "Xmas Tree 3D" with: scene select, preset select (the favourites of all scenes: picking one also switches scene), lights switch (= streaming), brightness number.
+// Device "Xmas Tree 3D" with: scene select, preset select (the favourites of all scenes: picking one also switches scene), lights switch (= streaming), brightness number, and whether WLED answers.
 // The other way round, Home Assistant tells about the smart plug of the LED supply (docs/home-assistant.md).
 import mqtt from "mqtt";
 import { type PlugState, type ServerState, defaultId } from "@xmas/engine";
@@ -21,6 +21,7 @@ export interface HaTopics {
   presetState: string; presetSet: string;
   showState: string; showSet: string;
   brightnessState: string; brightnessSet: string;
+  controllerState: string;
   plug: string;
 }
 
@@ -36,6 +37,7 @@ export function haTopics(): HaTopics {
     presetState: `${base}/preset/state`, presetSet: `${base}/preset/set`,
     showState: `${base}/show/state`, showSet: `${base}/show/set`,
     brightnessState: `${base}/brightness/state`, brightnessSet: `${base}/brightness/set`,
+    controllerState: `${base}/controller/state`,
     plug: `${base}/plug`,
   };
 }
@@ -49,7 +51,7 @@ export const NO_PRESET = "None"; // Home Assistant's word for "nothing selected"
 /** What a preset is called in Home Assistant, e.g. "Fire: Cosy". */
 export const presetLabel = (p: Presets[number], scenes: Scenes) => `${scenes.find((s) => s.id === p.sceneId)?.name ?? p.sceneId}: ${p.name}`;
 
-/** Retained MQTT discovery configs for the four entities. */
+/** Retained MQTT discovery configs for the entities. */
 export function discoveryMessages(prefix: string, scenes: Scenes, t: HaTopics = haTopics(), presets: Presets = []): DiscoveryMsg[] {
   const device = { identifiers: [DEVICE_ID], name: DEVICE_NAME, manufacturer: "christmas-lights" };
   const common = { availability_topic: t.availability, device };
@@ -74,6 +76,10 @@ export function discoveryMessages(prefix: string, scenes: Scenes, t: HaTopics = 
       name: "Show brightness", state_topic: t.brightnessState, command_topic: t.brightnessSet,
       min: 0, max: 100, step: 1, unit_of_measurement: "%", mode: "slider",
     }),
+    cfg("binary_sensor", "controller", { // off while the lights are on: Home Assistant restarts it at the plug
+      name: "LED controller", state_topic: t.controllerState, payload_on: "ON", payload_off: "OFF",
+      device_class: "connectivity", entity_category: "diagnostic",
+    }),
   ];
 }
 
@@ -81,6 +87,7 @@ export function discoveryMessages(prefix: string, scenes: Scenes, t: HaTopics = 
 export function stateMessages(s: ServerState, scenes: Scenes, t: HaTopics = haTopics(), presets: Presets = []): DiscoveryMsg[] {
   const out: DiscoveryMsg[] = [
     { topic: t.showState, payload: s.streaming ? "ON" : "OFF" },
+    { topic: t.controllerState, payload: s.wled.reachable ? "ON" : "OFF" },
     { topic: t.brightnessState, payload: String(Math.round(s.output.brightness * 100)) },
   ];
   const preset = presets.find((p) => p.id === (s.preset ?? defaultId(s.sceneId)));

@@ -13,6 +13,9 @@
 - Runs WLED (see [architecture.md](architecture.md)).
 - **Refresh limit:** a WS2812B takes ~30 µs per LED. 500 LEDs on one data pin is ~15 ms per frame, so ~60 fps max. For more LEDs or higher fps, split across multiple outputs (WLED supports parallel outputs on ESP32).
 - **Level shifting:** ESP32 GPIO is 3.3 V and WS2812B expects ~5 V logic. Use a level shifter (e.g. 74AHCT125) or a known-good workaround.
+- **Smaller boards** (looked up on 26 Dec 2026, not tried yet). Frames are computed on the server, so what counts is outputs: 200 LEDs take 6 ms, 400 take 12 ms, and a frame at 50 fps has 20 ms.
+  - **C6:** only in WLED's nightly builds (17.0.0-dev, `ESP32-C6_4MB`), with 8 parallel outputs in hardware (PARLIO), so the 4 strands stay as they are.
+  - **C3:** the stable builds have 2 outputs, so strands would be chained 2+2. The nightly adds 4 parallel ones over SPI.
 - Good Wi-Fi signal matters for smooth streaming. Consider a board with an external antenna.
 
 ## Power
