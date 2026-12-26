@@ -15,16 +15,17 @@ function fakeController(state?: Partial<ServerState>) {
   const s: ServerState = {
     mode: "show", streaming: true, sceneId: "rainbow", params: {}, preset: null,
     output: { brightness: 0.6, exposure: 1, toneMap: "reinhard", whiteBalance: [1, 1, 1], maxCurrentA: 15, mAPerChannel: 20, dither: true },
-    wled: { reachable: true, on: true }, ...state,
+    wled: { reachable: true }, ...state,
   };
   const ctrl: Controller = {
     getState: () => s,
     listScenes: () => scenes,
     setScene: (id) => calls.push(`scene:${id}`),
-    listPresets: () => presets,
+    listFavourites: () => presets,
     applyPreset: (id) => calls.push(`preset:${id}`),
     onPresets: (cb) => { presetListener = cb; return () => { presetListener = null; }; },
     setStreaming: (on) => calls.push(`streaming:${on}`),
+    setPlug: (p) => calls.push(`plug:${JSON.stringify(p)}`),
     setOutput: (o) => calls.push(`output:${JSON.stringify(o)}`),
     onState: (cb) => { listener = cb; return () => { listener = null; }; },
   };
@@ -67,7 +68,7 @@ test("discovery: four retained configs with the right component, topics and opti
   expect(scene.device.identifiers).toEqual(["xmas_tree_3d"]);
   expect(scene.device.name).toBe("Xmas Tree 3D");
   const show = byTopic["homeassistant/switch/xmas_tree_3d/show/config"];
-  expect(show.name).toBe("3D show");
+  expect(show.name).toBe("Lights");
   expect(show.payload_on).toBe("ON");
   expect(show.command_topic).toBe(t.showSet);
   const bri = byTopic["homeassistant/number/xmas_tree_3d/brightness/config"];
@@ -126,7 +127,7 @@ test("bridge: on connect publishes availability, discovery, state and subscribes
   expect(fc.published.filter((p) => p.topic.startsWith("homeassistant/")).length).toBe(4);
   expect(fc.published.every((p) => p.retain === true)).toBe(true);
   expect(fc.published.find((p) => p.topic === t.sceneState)?.payload).toBe("Rainbow");
-  expect(fc.subscribed).toEqual([t.sceneSet, t.presetSet, t.showSet, t.brightnessSet]);
+  expect(fc.subscribed).toEqual([t.sceneSet, t.presetSet, t.showSet, t.brightnessSet, t.plug]);
 });
 
 test("bridge: incoming MQTT messages are routed to the controller; bad ones don't throw", () => {
@@ -169,25 +170,33 @@ test("bridge: client errors are logged, not thrown", () => {
   expect(logged.length).toBe(1);
 });
 
-test("presets: options of all scenes, state, commands, and a repeat of the state once new options are known", async () => {
+test("the plug: on or off and its watts, anything else is refused", () => {
+  const { ctrl, calls } = fakeController();
+  const plug = (s: string) => handleCommand(ctrl, scenes, haTopics().plug, s);
+  expect(['{"on":true,"watts":17.6}', '{"on":false,"watts":null}', '{"watts":3}', "on"].map(plug)).toEqual([true, true, false, false]);
+  expect(calls).toEqual(['plug:{"on":true,"watts":17.6}', 'plug:{"on":false,"watts":null}']);
+});
+
+test("presets: options are the favourites of all scenes, state, commands, and a repeat of the state once new options are known", async () => {
   const { ctrl, calls, presets, emitPresets, hasPresetListener } = fakeController({ sceneId: "fire", preset: "p1" });
   const t = haTopics(), fc = fakeClient();
   const bridge = createHaBridge(ctrl, fc.client, { settleMs: 20 });
   const options = () => JSON.parse(fc.published.filter((p) => p.topic.endsWith("/preset/config")).at(-1)!.payload).options;
   const states = () => fc.published.filter((p) => p.topic === t.presetState).map((p) => p.payload);
   fc.emit("connect");
-  expect(options()).toEqual(["Default", "Fire: Cosy"]);
+  expect(options()).toEqual(["Fire: Cosy"]);
   expect(states()).toEqual(["Fire: Cosy"]);
   for (const s of ["Fire: Cosy", "Default", "Fire: Gone"]) fc.emit("message", t.presetSet, new TextEncoder().encode(s));
-  expect(calls).toEqual(["preset:p1", "preset:null"]);
+  expect(calls).toEqual(["preset:p1"]);
 
-  presets.push({ id: "p2", sceneId: "rainbow", name: "Slow" });
+  presets.push({ id: "default/rainbow", sceneId: "rainbow", name: "Default" });
   emitPresets();
-  expect(options()).toEqual(["Default", "Fire: Cosy", "Rainbow: Slow"]);
+  expect(options()).toEqual(["Fire: Cosy", "Rainbow: Default"]);
   expect(states()).toHaveLength(1);
   await Bun.sleep(50);
   expect(states()).toHaveLength(2);
-  expect(stateMessages({ ...ctrl.getState(), preset: null }, scenes, t, presets).find((m) => m.topic === t.presetState)?.payload).toBe("Default");
+  const shown = (sceneId: string, preset: string | null) => stateMessages({ ...ctrl.getState(), sceneId, preset }, scenes, t, presets).find((m) => m.topic === t.presetState)?.payload;
+  expect([shown("rainbow", null), shown("fire", null), shown("fire", "gone")]).toEqual(["Rainbow: Default", "None", "None"]); // None: nothing selected
   bridge.stop();
   expect(hasPresetListener()).toBe(false);
 });

@@ -293,7 +293,7 @@ async function capture() {
     check();
     if (!synth && !camera.running) await camera.start();
     // The server acks frames even when nothing reaches the LEDs, so make sure they can light up first.
-    if (!synth && session.state?.wled.on === false) throw new Error("WLED is switched off. Turn it on and retry.");
+    if (!synth && session.state?.wled.reachable === false) throw new Error("The lights don't answer. Switch them on in the portal, wait until they shine and retry.");
     if (!session.state?.streaming) session.send({ type: "setStreaming", on: true });
     pretend?.goTo(spotNumber);
     session.send({ type: "cal.start", level });

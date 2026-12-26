@@ -7,14 +7,20 @@
 import type { Preset } from "./presets.ts";
 import type { Coords, OutputSettings, ParamValues, SceneInfo, SceneMedia, ScenePicture, Vec3 } from "./types.ts";
 
+export interface PlugState {
+  on: boolean;
+  watts: number | null; // drawn from the mains
+}
+
 export interface ServerState {
   mode: "show" | "calibration";
-  streaming: boolean; // false = server sends nothing, WLED falls back to its own effects
+  streaming: boolean; // the lights' switch. false = the server sends nothing, and WLED is dark without it
   sceneId: string;
   params: ParamValues; // current (target) params of the active scene
   preset: string | null; // id of the preset the params started from (they may have moved since); null = the scene's defaults
   output: OutputSettings;
-  wled: { reachable: boolean; on: boolean | null };
+  wled: { reachable: boolean };
+  plug?: PlugState; // the smart plug of the LED supply, once Home Assistant has told
 }
 
 /** A video in the clip library (data/clips/<id>/). */
@@ -39,7 +45,7 @@ export type ServerMsg =
   | { type: "cal.shown"; frame: number } // pattern `frame` is now on the tree (DDP sent)
   | { type: "media"; media: SceneMedia | null } // soundtrack playhead: on connect, on change, then every 0.5 s while one is on
   | { type: "clips"; clips: ClipInfo[] } // the whole library, newest first: on connect and on change
-  | { type: "presets"; presets: Preset[] } // of every scene: on connect and on change
+  | { type: "presets"; presets: Preset[]; favourites: string[] } // of every scene: on connect and on change. Favourites: ids of presets, or defaultId(scene)
   | { type: "error"; message: string };
 
 export type ClientMsg =
@@ -47,12 +53,12 @@ export type ClientMsg =
   | { type: "playClip"; id: string } // the clips scene from the start with this clip, keeping the view it last had
   | { type: "restartScene" } // the active scene from the start, keeping its current params (Bad Apple: song from 0)
   | { type: "setParams"; params: ParamValues; preset?: string | null } // partial, merged. With preset: says which one they started from (undo)
-  | { type: "applyPreset"; id: string | null } // also switches to its scene; null = the active scene's defaults. Leaves the clip alone.
-  | { type: "savePreset"; sceneId: string; name: string; params?: ParamValues } // without params: the active scene as it is now. A name the scene already has is overwritten.
+  | { type: "applyPreset"; id: string | null } // a preset or defaultId(scene): also switches to its scene; null = the active scene's defaults. Leaves the clip alone.
+  | { type: "savePreset"; sceneId: string; name: string; params?: ParamValues; favourite?: boolean } // without params: the active scene as it is now. A name the scene already has is overwritten.
   | { type: "renamePreset"; id: string; name: string }
   | { type: "deletePreset"; id: string }
-  | { type: "setStreaming"; on: boolean }
-  | { type: "setPower"; on: boolean } // the lights themselves, through WLED
+  | { type: "setFavourite"; id: string; on: boolean } // Home Assistant lists only these
+  | { type: "setStreaming"; on: boolean } // the lights' switch
   | { type: "setOutput"; output: Partial<OutputSettings> }
   | { type: "picture"; on: boolean } // send this client the flat picture of projected scenes, next to the preview frames
   | { type: "input"; gravity?: Vec3; mic?: number; tap?: Vec3 } // stretch
@@ -70,8 +76,7 @@ export type ClientMsg =
 //   GET  /api/coords.csv    -> GIFT CSV "x,y,z" per line
 //   GET  /api/state         -> ServerState
 //   POST /api/scene         <- { id, preset? }: preset is a name; "Default" for the scene's defaults, without it the scene is as it was
-//   POST /api/power         <- { on }: the lights themselves, through WLED
-//   POST /api/streaming     <- { on }
+//   POST /api/power         <- { on }: the lights' switch
 //   GET  /api/audio/<name>  -> the soundtrack named by SceneMedia.audio (range requests)
 //   GET  /api/clips         -> ClipInfo[]
 //   POST /api/clips         <- { name, size }: starts an upload -> ClipInfo

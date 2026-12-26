@@ -7,7 +7,8 @@ import type { Looks } from "./looks.ts";
 import type { Outbox } from "./outbox.ts";
 
 const BRIGHTNESS: ParamSpec = { key: "brightness", label: "Tree brightness", type: "number", min: 0, max: 100, step: 1, default: 100 * DEFAULT_OUTPUT.brightness, unit: "%" };
-const SHOW: ParamSpec = { key: "show", label: "3D show", type: "boolean", default: true };
+/** From the switch to the first frame, when the plug was off: the ESP32 has to boot and join the Wi-Fi. */
+const WAKE_MS = 20_000;
 const OUTPUT: ParamSpec[] = [
   { key: "exposure", label: "Exposure", type: "number", min: 0.1, max: 4, step: 0.05, default: DEFAULT_OUTPUT.exposure },
   { key: "toneMap", label: "Tone mapping", type: "select", options: ["none", "reinhard", "aces"], default: DEFAULT_OUTPUT.toneMap },
@@ -19,7 +20,11 @@ export class Panel {
   private rendered = "";
   private online = true;
   private title = el("h1", { textContent: "Christmas tree" });
-  private status = el("p", { id: "status", role: "status" });
+  private status = el("span", { role: "status" });
+  private watts = el("span");
+  private statusLine = el("p", { id: "status" }, this.status, this.watts);
+  private wokenAt = -Infinity; // when the lights were switched on
+  private wake?: ReturnType<typeof setTimeout>;
   private power = el("input", { type: "checkbox", className: "switch", title: "Lights", ariaLabel: "Lights" });
   private about = el("p", { className: "muted" });
   private params = el("section", { id: "params" });
@@ -28,24 +33,22 @@ export class Panel {
   private moreCount = el("span", { className: "count" });
   private controls = new Map<string, Control>();
   private brightness: Control;
-  private show: Control;
   private output: Map<string, Control>;
 
   constructor(bar: HTMLElement, private root: HTMLElement, private out: Outbox, private looks: Looks, private clips: HTMLDetailsElement, sound: HTMLElement) {
     this.power.setAttribute("role", "switch");
-    this.power.onchange = () => { this.power.disabled = true; out.send({ type: "setPower", on: this.power.checked }); }; // until the answer
+    this.power.onchange = () => { this.power.disabled = true; out.send({ type: "setStreaming", on: this.power.checked }); }; // until the answer
     const restart = iconButton("restart", "Restart the scene from the beginning", () => out.send({ type: "restartScene" }));
-    bar.append(el("div", { className: "now" }, this.title, this.status), sound, restart, this.power);
+    bar.append(el("div", { className: "now" }, this.title, this.statusLine), sound, restart, this.power);
 
     this.brightness = control(BRIGHTNESS, (v) => out.setOutput({ brightness: Number(v) / 100 }));
     this.output = new Map(OUTPUT.map((s) => [s.key, control(s, (v) => out.setOutput({ [s.key]: v } as Partial<OutputSettings>))]));
-    this.show = control(SHOW, (v) => out.send({ type: "setStreaming", on: !!v }));
     this.more.append(el("summary", {}, "Advanced", this.moreCount));
     root.append(
       el("section", {}, this.about, this.brightness.root),
       looks.root, this.params, this.spot, clips,
       el("details", {}, el("summary", { textContent: "Output" }),
-        this.show.root, el("p", { className: "note", textContent: "When it's off, WLED runs its own effects." }), ...[...this.output.values()].map((c) => c.root)),
+        ...[...this.output.values()].map((c) => c.root)),
       el("nav", { className: "links", ariaLabel: "Set up the tree" },
         el("a", { href: "/calibrate.html" }, "Calibrate", el("span", { textContent: "Find where every LED is, with a phone camera" })),
         el("a", { href: "/touchup.html" }, "Touch up", el("span", { textContent: "Fix single LEDs that ended up in the wrong place" }))),
@@ -57,10 +60,14 @@ export class Panel {
   setOnline(on: boolean) { this.online = on; this.showStatus(); }
 
   setState(st: ServerState) {
+    if (st.streaming && this.state && !this.state.streaming) {
+      this.wokenAt = performance.now();
+      clearTimeout(this.wake);
+      this.wake = setTimeout(() => this.showStatus(), WAKE_MS + 100);
+    }
     this.state = st;
-    this.power.checked = st.wled.on !== false;
-    this.power.disabled = !st.wled.reachable;
-    this.show.set(st.streaming);
+    this.power.checked = st.streaming;
+    this.power.disabled = false;
     this.showStatus();
     const scene = this.scenes.find((s) => s.id === st.sceneId);
     if (st.sceneId !== this.rendered) this.renderScene(scene);
@@ -76,12 +83,15 @@ export class Panel {
     const [text, kind] = !this.online ? ["Reconnecting to the server…", "bad"]
       : !s ? ["Connecting…", ""]
       : s.mode === "calibration" ? ["Paused for calibration", ""]
-      : !s.wled.reachable ? ["Can't reach the lights", "bad"]
-      : s.wled.on === false ? ["Lights off", ""]
-      : !s.streaming ? ["3D show off, WLED is in charge", ""]
+      : !s.streaming ? ["Lights off", ""]
+      : !s.wled.reachable && performance.now() - this.wokenAt < WAKE_MS ? ["Waking the lights up…", ""]
+      : !s.wled.reachable ? [s.plug?.on === false ? "The plug is off" : "Can't reach the lights", "bad"]
       : ["On the tree", "good"];
     if (this.status.textContent !== text) this.status.textContent = text!; // announced only when it changes
-    this.status.className = kind!;
+    this.statusLine.className = kind!;
+    const plug = this.online ? s?.plug : undefined; // outside the live region: it changes all the time
+    this.watts.textContent = plug?.on && plug.watts !== null ? `${plug.watts.toFixed(plug.watts < 10 ? 1 : 0)} W` : "";
+    this.watts.title = "What the whole tree draws from the mains";
   }
 
   private renderScene(scene?: SceneInfo) {

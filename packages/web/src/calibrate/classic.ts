@@ -143,7 +143,7 @@ async function capture(k: number) {
       synthViews.set(k, synthView(coords, ANGLES[k]!, { width: 800, height: 600, noise: 2, occlusion: 0.05 }));
     }
     // The server acks frames even when nothing reaches the LEDs, so make sure they can light up first.
-    if (!synth && session.state?.wled.on === false) throw new Error("WLED is switched off. Turn it on and retry.");
+    if (!synth && session.state?.wled.reachable === false) throw new Error("The lights don't answer. Switch them on in the portal, wait until they shine and retry.");
     if (!session.state?.streaming) session.send({ type: "setStreaming", on: true });
     session.send({ type: "cal.start", level });
     await new Promise((r) => setTimeout(r, SETTLE_MS * 2));

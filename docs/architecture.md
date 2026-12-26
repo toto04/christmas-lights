@@ -24,7 +24,7 @@
 Recommended: stock **WLED**.
 
 - It receives realtime pixel data via **DDP** (UDP port 4048). WLED also supports E1.31, Art-Net and its own UDP realtime protocol, but DDP is the lightest.
-- When realtime packets stop, WLED falls back to its own effects after a timeout, so the tree never goes dark if the server dies.
+- When realtime packets stop, WLED goes dark after its timeout (2.5 s): it is kept switched off underneath and never runs its own effects. See [home-assistant.md](home-assistant.md#power).
 - It provides a **native Home Assistant integration** with auto-discovery: on/off, brightness, presets.
 - It handles the automatic brightness/current limiter, multiple parallel outputs, and LED type and colour order.
 - Its built-in effects are 1D/2D only. All 3D-aware content comes from the server.
@@ -59,9 +59,7 @@ Suggested stack (open): Rust (axum + tokio) for the server and scene engine, wit
 
 ## Home Assistant behaviour
 
-- The WLED integration controls power and brightness and provides WLED's own presets.
-- The server's MQTT entities control whether the 3D show is streaming and which scene runs.
-- **To verify:** how WLED's realtime mode interacts with being switched off from HA. It is probably best for the server to stop streaming when HA turns the light off (watch WLED state via its JSON API or HA), and to resume when it is turned back on.
+The server's MQTT entities switch the lights and pick the scene or a favourite preset. The lights' switch also drives the smart plug of the LED supply. WLED's own integration isn't used. See [home-assistant.md](home-assistant.md).
 
 ## Persistence
 

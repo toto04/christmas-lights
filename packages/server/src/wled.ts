@@ -1,60 +1,55 @@
-// WLED's JSON API: is it on, so we can stop streaming when the lights are switched off (e.g. from Home Assistant), and switching it.
-export interface WledStatus { reachable: boolean; on: boolean | null }
-
-export interface Wled {
-  stop(): void;
-  status(): WledStatus;
-  /** Rejects if WLED didn't take it. */
-  setPower(on: boolean): Promise<void>;
+// WLED's JSON API: is it there, and is it off underneath. WLED must never light the tree by itself, so its own state is
+// "off", at boot (its config) and after: our frames light it up while they come, and it goes dark 2.5 s after the last one.
+export interface WledStatus {
+  reachable: boolean;
+  /** No frames now: it is being switched off underneath, which goes wrong with frames arriving. */
+  held: boolean;
 }
 
-/** Frames already on their way light up a WLED that has just gone off: let them land first. */
+/** Frames already on their way: let them land first. */
 const DRAIN_MS = 60;
+/** One lost poll must not stop the show. */
+const MISSES = 3;
 
-export function startWledPoll(host: string, onChange: (s: WledStatus) => void, intervalMs = 2000): Wled {
-  let cur: WledStatus = { reachable: false, on: null };
-  let switches = 0, switching = 0;
-  const update = (next: WledStatus) => {
-    if (next.reachable === cur.reachable && next.on === cur.on) return;
-    cur = next;
-    onChange(cur);
+export function startWledPoll(host: string, onChange: (s: WledStatus) => void, intervalMs = 2000): { stop(): void } {
+  let cur: WledStatus = { reachable: false, held: false };
+  let misses = 0, stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const update = (next: Partial<WledStatus>) => {
+    const s = { ...cur, ...next };
+    if (stopped || (s.reachable === cur.reachable && s.held === cur.held)) return;
+    onChange((cur = s));
+  };
+  const state = async (body?: object) => {
+    const r = await fetch(`http://${host}/json/state`, {
+      signal: AbortSignal.timeout(1500),
+      ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json() as Promise<{ on?: boolean }>;
+  };
+  /** Somebody switched WLED itself on (its app, its button, Home Assistant): it would shine on without us. */
+  const switchOff = async () => {
+    console.log("WLED was on by itself: switching it off underneath");
+    update({ held: true });
+    try {
+      await Bun.sleep(DRAIN_MS);
+      await state({ on: false, tt: 0, live: false }); // no fade, and out of realtime mode: the next frame lights it up again
+    } finally {
+      update({ held: false });
+    }
   };
   const poll = async () => {
-    const before = switches;
-    let next: WledStatus;
     try {
-      const r = await fetch(`http://${host}/json/state`, { signal: AbortSignal.timeout(1500) });
-      const j = (await r.json()) as { on?: boolean };
-      next = { reachable: true, on: typeof j.on === "boolean" ? j.on : null };
+      const { on } = await state();
+      misses = 0;
+      if (on) await switchOff();
+      update({ reachable: true });
     } catch {
-      // Keep the last known on/off: one lost poll must not restart the stream (DDP lights up a WLED that is off).
-      next = { reachable: false, on: cur.on };
+      if (++misses >= MISSES) update({ reachable: false });
     }
-    if (!switching && before === switches) update(next); // else the answer may be from before the switch
+    if (!stopped) timer = setTimeout(poll, intervalMs);
   };
   poll();
-  const t = setInterval(poll, intervalMs);
-  return {
-    stop: () => clearInterval(t),
-    status: () => cur,
-    async setPower(on) {
-      const was = cur;
-      switches++;
-      switching++;
-      try {
-        if (!on) { update({ ...cur, on: false }); await Bun.sleep(DRAIN_MS); } // the stream stops first
-        const r = await fetch(`http://${host}/json/state`, {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ on }), signal: AbortSignal.timeout(3000),
-        });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        update({ reachable: true, on });
-      } catch (e) {
-        console.error("WLED power:", e);
-        update(was);
-        throw new Error("the lights didn't answer, try again");
-      } finally {
-        switching--;
-      }
-    },
-  };
+  return { stop() { stopped = true; clearTimeout(timer); } };
 }

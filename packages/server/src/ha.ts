@@ -1,7 +1,8 @@
 // OWNER: T08. Home Assistant bridge over MQTT discovery.
-// Device "Xmas Tree 3D" with: scene select, preset select (of all scenes: picking one also switches scene), 3D show switch (= streaming), brightness number.
+// Device "Xmas Tree 3D" with: scene select, preset select (the favourites of all scenes: picking one also switches scene), lights switch (= streaming), brightness number.
+// The other way round, Home Assistant tells about the smart plug of the LED supply (docs/home-assistant.md).
 import mqtt from "mqtt";
-import type { ServerState } from "@xmas/engine";
+import { type PlugState, type ServerState, defaultId } from "@xmas/engine";
 import type { Controller } from "./controller.ts";
 
 export interface HaOpts { url: string; username?: string; password?: string; discoveryPrefix?: string }
@@ -20,6 +21,7 @@ export interface HaTopics {
   presetState: string; presetSet: string;
   showState: string; showSet: string;
   brightnessState: string; brightnessSet: string;
+  plug: string;
 }
 
 export const DEVICE_ID = "xmas_tree_3d";
@@ -34,14 +36,15 @@ export function haTopics(): HaTopics {
     presetState: `${base}/preset/state`, presetSet: `${base}/preset/set`,
     showState: `${base}/show/state`, showSet: `${base}/show/set`,
     brightnessState: `${base}/brightness/state`, brightnessSet: `${base}/brightness/set`,
+    plug: `${base}/plug`,
   };
 }
 
 export interface DiscoveryMsg { topic: string; payload: string }
 
 type Scenes = { id: string; name: string }[];
-type Presets = ReturnType<Controller["listPresets"]>;
-export const DEFAULT_PRESET = "Default"; // the defaults of the scene that is on
+type Presets = ReturnType<Controller["listFavourites"]>;
+export const NO_PRESET = "None"; // Home Assistant's word for "nothing selected": what is on isn't a favourite
 
 /** What a preset is called in Home Assistant, e.g. "Fire: Cosy". */
 export const presetLabel = (p: Presets[number], scenes: Scenes) => `${scenes.find((s) => s.id === p.sceneId)?.name ?? p.sceneId}: ${p.name}`;
@@ -61,10 +64,10 @@ export function discoveryMessages(prefix: string, scenes: Scenes, t: HaTopics = 
     }),
     cfg("select", "preset", {
       name: "Preset", state_topic: t.presetState, command_topic: t.presetSet, icon: "mdi:palette",
-      options: [DEFAULT_PRESET, ...presets.map((p) => presetLabel(p, scenes))],
+      options: presets.map((p) => presetLabel(p, scenes)),
     }),
     cfg("switch", "show", {
-      name: "3D show", state_topic: t.showState, command_topic: t.showSet,
+      name: "Lights", state_topic: t.showState, command_topic: t.showSet,
       payload_on: "ON", payload_off: "OFF", state_on: "ON", state_off: "OFF", icon: "mdi:pine-tree",
     }),
     cfg("number", "brightness", {
@@ -80,11 +83,21 @@ export function stateMessages(s: ServerState, scenes: Scenes, t: HaTopics = haTo
     { topic: t.showState, payload: s.streaming ? "ON" : "OFF" },
     { topic: t.brightnessState, payload: String(Math.round(s.output.brightness * 100)) },
   ];
-  const preset = presets.find((p) => p.id === s.preset);
-  out.push({ topic: t.presetState, payload: preset ? presetLabel(preset, scenes) : DEFAULT_PRESET });
+  const preset = presets.find((p) => p.id === (s.preset ?? defaultId(s.sceneId)));
+  out.push({ topic: t.presetState, payload: preset ? presetLabel(preset, scenes) : NO_PRESET });
   const scene = scenes.find((x) => x.id === s.sceneId);
   if (scene) out.push({ topic: t.sceneState, payload: scene.name });
   return out;
+}
+
+/** {"on": true, "watts": 17.6}; watts is null while the plug doesn't say. */
+function parsePlug(payload: string): PlugState | null {
+  try {
+    const p = JSON.parse(payload);
+    return typeof p?.on === "boolean" ? { on: p.on, watts: Number.isFinite(p.watts) ? p.watts : null } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -100,9 +113,9 @@ export function handleCommand(ctrl: Controller, scenes: Scenes, topic: string, p
       return true;
     }
     case t.presetSet: {
-      const preset = ctrl.listPresets().find((p) => presetLabel(p, scenes) === payload);
-      if (!preset && payload !== DEFAULT_PRESET) return false;
-      ctrl.applyPreset(preset?.id ?? null);
+      const preset = ctrl.listFavourites().find((p) => presetLabel(p, scenes) === payload);
+      if (!preset) return false;
+      ctrl.applyPreset(preset.id);
       return true;
     }
     case t.showSet: {
@@ -115,6 +128,12 @@ export function handleCommand(ctrl: Controller, scenes: Scenes, topic: string, p
       const v = Number(payload);
       if (!Number.isFinite(v)) return false;
       ctrl.setOutput({ brightness: Math.min(100, Math.max(0, v)) / 100 });
+      return true;
+    }
+    case t.plug: {
+      const plug = parsePlug(payload);
+      if (!plug) return false;
+      ctrl.setPlug(plug);
       return true;
     }
     default:
@@ -133,14 +152,14 @@ export function createHaBridge(ctrl: Controller, client: HaMqttClient, opts: { d
   const pub = (m: DiscoveryMsg, retain = true) => client.publish(m.topic, m.payload, { retain }, (err) => {
     if (err) console.error("HA publish failed:", m.topic, err.message);
   });
-  const publishState = (s: ServerState) => { for (const m of stateMessages(s, scenes, t, ctrl.listPresets())) pub(m); };
-  const publishDiscovery = () => { for (const m of discoveryMessages(prefix, scenes, t, ctrl.listPresets())) pub(m); };
+  const publishState = (s: ServerState) => { for (const m of stateMessages(s, scenes, t, ctrl.listFavourites())) pub(m); };
+  const publishDiscovery = () => { for (const m of discoveryMessages(prefix, scenes, t, ctrl.listFavourites())) pub(m); };
 
   client.on("connect", () => {
     pub({ topic: t.availability, payload: "online" });
     publishDiscovery();
     publishState(ctrl.getState());
-    client.subscribe([t.sceneSet, t.presetSet, t.showSet, t.brightnessSet]);
+    client.subscribe([t.sceneSet, t.presetSet, t.showSet, t.brightnessSet, t.plug]);
   });
   client.on("error", (err) => console.error("HA MQTT error:", err.message));
   client.on("message", (topic, raw) => {

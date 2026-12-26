@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { type ClientMsg, type Coords, Engine, type ParamSpec, type Preset, SceneMemory, decodePicture, sampleTree } from "@xmas/engine";
+import { type ClientMsg, type Coords, Engine, type ParamSpec, type Preset, SceneMemory, decodePicture, defaultId, sampleTree } from "@xmas/engine";
 import { createApp } from "./app.ts";
 import { startWledPoll } from "./wled.ts";
 
@@ -55,6 +55,7 @@ test("calibration ends when the client driving it disconnects", async () => {
 test("the colour code runs on its own until calibration stops", async () => {
   const frames: Uint8Array[] = [];
   const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", ddp: { send: (f) => { frames.push(f.slice()); } } });
+  a.setWled({ reachable: true, held: false });
   try {
     const phone = new WebSocket(`ws://localhost:${a.port}/ws`);
     await new Promise((r) => (phone.onopen = r));
@@ -80,16 +81,24 @@ test("unknown scene id is a 400", async () => {
   expect(r.status).toBe(400);
 });
 
-test("no frames are sent while WLED is off, even if a poll is lost", async () => {
-  let sent = 0;
+test("frames go out while WLED answers: one lost poll doesn't matter, a WLED that is gone gets none", async () => {
+  let sent = 0, lose = 0;
   const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", ddp: { send: () => { sent++; } } });
-  const wled = Bun.serve({ port: 0, fetch: () => Response.json({ on: false }) });
-  const poll = startWledPoll(`localhost:${wled.port}`, a.setWled, 30);
+  const reachable = async () => (await (await fetch(`http://localhost:${a.port}/api/state`)).json()).wled.reachable;
+  const wled = Bun.serve({ port: 0, fetch: () => (lose-- > 0 ? new Response("", { status: 500 }) : Response.json({ on: false })) });
+  await Bun.sleep(60);
+  expect(sent).toBe(0); // not before it has answered
+  const seen: boolean[] = [];
+  const poll = startWledPoll(`localhost:${wled.port}`, (s) => { seen.push(s.reachable); a.setWled(s); }, 30);
   try {
     await Bun.sleep(100);
+    expect(sent).toBeGreaterThan(0);
+    lose = 2;
+    await Bun.sleep(150);
+    expect(seen).toEqual([true]);
     await wled.stop(true);
-    await Bun.sleep(100);
-    expect(poll.status()).toEqual({ reachable: false, on: false });
+    await Bun.sleep(250);
+    expect(await reachable()).toBe(false);
     sent = 0;
     await Bun.sleep(100);
     expect(sent).toBe(0);
@@ -186,13 +195,13 @@ test("scenes keep their parameters, presets are saved, applied across scenes, up
   const saved: Preset[][] = [];
   const a = createApp({ engine: e, coords: real, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", onPresets: (p) => { saved.push(p); } });
   try {
-    let state: any, presets: Preset[] = [], error = "";
+    let state: any, presets: Preset[] = [], favourites: string[] = [], error = "";
     const ws = new WebSocket(`ws://localhost:${a.port}/ws`);
     ws.onmessage = (ev) => {
       if (typeof ev.data !== "string") return;
       const m = JSON.parse(ev.data);
       if (m.state) state = m.state;
-      if (m.type === "presets") presets = m.presets;
+      if (m.type === "presets") { presets = m.presets; favourites = m.favourites; }
       if (m.type === "error") error = m.message;
     };
     await new Promise((r) => (ws.onopen = r));
@@ -225,59 +234,80 @@ test("scenes keep their parameters, presets are saved, applied across scenes, up
     expect(error).toContain("no longer on");
     expect(presets).toHaveLength(1);
 
+    await send({ type: "setFavourite", id, on: true });
+    await send({ type: "setFavourite", id: defaultId("two"), on: true });
+    expect(favourites).toEqual([id, "default/two"]);
     await send({ type: "deletePreset", id });
-    expect([presets.length, state.preset]).toEqual([0, null]);
-    await send({ type: "savePreset", sceneId: "one", name: "Fast", params: { speed: 5 } }); // undo
+    expect([presets.length, state.preset, favourites]).toEqual([0, null, ["default/two"]]);
+    await send({ type: "savePreset", sceneId: "one", name: "Fast", params: { speed: 5 }, favourite: true }); // undo
     expect(now()).toEqual(["one", 5, presets[0]!.id]);
+    expect(favourites).toEqual([presets[0]!.id, "default/two"]);
+    await send({ type: "applyPreset", id: "default/two" });
+    expect(now()).toEqual(["two", 2, null]);
     ws.close();
   } finally {
     a.stop();
   }
 });
 
-test("the power switch: the stream stops before WLED goes off, stays off, and comes back with it", async () => {
-  // like the real one: a frame that arrives while it is off lights it up
-  let on = true, broken = false, relit = 0, sent = 0;
+test("a WLED that is switched on by itself is switched off underneath, with no frames in between, and the show goes on", async () => {
+  let on = true, posting = false, during = 0, sent = 0;
+  const posts: any[] = [];
   const box = Bun.serve({ port: 0, async fetch(req) {
-    if (broken) return new Response("no", { status: 500 });
-    if (req.method === "POST") on = ((await req.json()) as { on: boolean }).on;
+    if (req.method === "POST") {
+      posting = true;
+      posts.push(await req.json());
+      await Bun.sleep(60);
+      on = posts.at(-1).on;
+      posting = false;
+    }
     return Response.json({ on });
   } });
-  let a: ReturnType<typeof createApp>;
-  const wled = startWledPoll(`localhost:${box.port}`, (s) => a.setWled(s), 30);
-  a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", power: wled.setPower,
-    ddp: { send: () => { sent++; if (!on) relit++; } } });
-  const power = (v: boolean) => fetch(`http://localhost:${a.port}/api/power`, { method: "POST", body: JSON.stringify({ on: v }) });
+  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent",
+    ddp: { send: () => { sent++; if (posting) during++; } } });
+  const poll = startWledPoll(`localhost:${box.port}`, a.setWled, 30);
   try {
-    await Bun.sleep(150);
+    await Bun.sleep(300);
+    expect(posts).toEqual([{ on: false, tt: 0, live: false }]);
     expect(sent).toBeGreaterThan(0);
-    expect((await (await power(false)).json()).wled).toEqual({ reachable: true, on: false });
+    on = true; // while the show is running
+    await Bun.sleep(300);
+    expect([posts.length, on, during]).toEqual([2, false, 0]);
     sent = 0;
-    await Bun.sleep(200);
-    expect([on, sent, relit]).toEqual([false, 0, 0]);
-    expect((await (await power(true)).json()).wled.on).toBe(true);
     await Bun.sleep(100);
-    expect(on && sent > 0).toBe(true);
-    broken = true;
-    const r = await power(false);
-    expect([r.status, (await r.json()).error]).toEqual([400, "the lights didn't answer, try again"]);
-    expect(wled.status().on).toBe(true); // still on, so the show goes on
+    expect(sent).toBeGreaterThan(0);
   } finally {
-    wled.stop(); a.stop(); await box.stop(true);
+    poll.stop(); a.stop(); await box.stop(true);
   }
 });
 
-test("a WLED that is off isn't lit by a server that starts", async () => {
-  let sent = 0;
-  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", power: async () => {}, ddp: { send: () => { sent++; } } });
+test("the lights' switch: a last black frame, then nothing", async () => {
+  const frames: Uint8Array[] = [];
+  const a = createApp({ engine: { ...engine, tick: () => new Uint8Array(3 * N).fill(9) }, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", ddp: { send: (f) => { frames.push(f.slice()); } } });
+  const power = async (on: boolean) => (await (await fetch(`http://localhost:${a.port}/api/power`, { method: "POST", body: JSON.stringify({ on }) })).json()).streaming;
   try {
+    a.setWled({ reachable: true, held: false });
     await Bun.sleep(100);
-    a.setWled({ reachable: true, on: false });
+    expect(await power(false)).toBe(false);
+    const n = frames.length;
+    expect([...frames.at(-1)!]).toEqual(Array(3 * N).fill(0));
     await Bun.sleep(100);
-    expect(sent).toBe(0);
-    a.setWled({ reachable: true, on: true });
+    expect(frames.length).toBe(n);
+    expect(await power(true)).toBe(true);
     await Bun.sleep(100);
-    expect(sent).toBeGreaterThan(0);
+    expect(frames.length).toBeGreaterThan(n);
+  } finally {
+    a.stop();
+  }
+});
+
+test("the plug's readings reach the portal without being saved", async () => {
+  let saved = 0;
+  const a = createApp({ engine, coords, httpPort: 0, fps: 50, dataDir: "/tmp/xmas-test-data", webDist: "/nonexistent", onPersist: () => { saved++; } });
+  try {
+    a.controller.setPlug({ on: true, watts: 17.6 });
+    expect((await (await fetch(`http://localhost:${a.port}/api/state`)).json()).plug).toEqual({ on: true, watts: 17.6 });
+    expect(saved).toBe(0);
   } finally {
     a.stop();
   }

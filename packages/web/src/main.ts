@@ -54,7 +54,7 @@ const onMessage = (m: ServerMsg) => {
   } else if (m.type === "state") setState(m.state);
   else if (m.type === "coords") { preview.setCoords(m.coords); picture.setCoords(m.coords); }
   else if (m.type === "clips") clips.set(m.clips);
-  else if (m.type === "presets") looks.set(m.presets);
+  else if (m.type === "presets") looks.set(m.presets, m.favourites);
   else if (m.type === "media") sound.set(m.media);
   else if (m.type === "error") toast.error(m.message);
 };

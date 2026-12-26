@@ -1,6 +1,6 @@
 # Hardware notes
 
-**Chosen:** 800 LEDs as 4 strands × 200, ESP32-S3 running WLED with one output per strand. PSU: TBD (see D3 in [plan.md](plan.md)). Build checklist: [tasks/H1.md](../tasks/H1.md).
+**Chosen:** 800 LEDs as 4 strands × 200, ESP32-S3 running WLED with one output per strand. PSU: 5 V 20 A. Build checklist: [tasks/H1.md](../tasks/H1.md).
 
 ## LEDs
 
@@ -18,5 +18,6 @@
 ## Power
 
 - Budget worst case ~50–60 mA per LED at full white (500 LEDs ≈ 25–30 A at 5 V). In practice, cap the brightness and current in software (WLED's limiter and/or the server's output stage).
+- **Measured** at the plug on 26 Dec 2026, white on all LEDs: 7.3 W above idle at level 16 of 255, but only 16.4 W at level 64. Even with a lossless supply that is at most 10 mA per channel at low levels and 5.5 mA at level 64, not 20: the strips' voltage sags as they get brighter. The server estimates with 10 (`mAPerChannel` in `state.json`), which stays on the safe side. WLED's own limiter (12 A) is set to the same, 30 mA per LED instead of 55. It dims all-white frames from about level 118, where the tree draws 28 W: at most 4.5 A for the LEDs.
 - **Inject power** at several points along long strips, to avoid voltage drop and colour shift toward the end.
 - Fuse appropriately. Common ground between the ESP32 and the LED supply.

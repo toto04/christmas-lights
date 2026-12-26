@@ -1,5 +1,5 @@
 // Presets of the scene on show: its defaults, the saved ones, and what to do with changes.
-import { PRESET_NAME_MAX, type Preset, lookOf, sameLook } from "@xmas/engine/presets.ts";
+import { PRESET_NAME_MAX, type Preset, defaultId, lookOf, sameLook } from "@xmas/engine/presets.ts";
 import type { ClientMsg, ServerState } from "@xmas/engine/protocol.ts";
 import type { SceneInfo } from "@xmas/engine/types.ts";
 import { el, iconButton } from "./dom.ts";
@@ -12,7 +12,12 @@ export class Looks {
   private update = el("button", { type: "button", textContent: "Update" });
   private revert = el("button", { type: "button" });
   private edit = iconButton("pencil", "Rename or delete this preset", () => this.ask(this.base));
+  private star = iconButton("star", "", () => {
+    const id = this.current();
+    if (id) this.send({ type: "setFavourite", id, on: !this.favourites.has(id) });
+  }, "star");
   private presets: Preset[] = [];
+  private favourites = new Set<string>();
   private scene?: SceneInfo;
   private state?: ServerState;
   private base?: Preset;
@@ -29,11 +34,18 @@ export class Looks {
       this.toast.show(`Updated ${name}`, { label: "Undo", run: () => { if (this.presets.some((p) => p.id === id)) this.send({ type: "savePreset", sceneId, name, params }); } });
     };
     this.revert.onclick = () => this.apply(this.base ?? null);
-    this.root.append(el("h2", { textContent: "Presets" }), this.chips, el("div", { className: "acts" }, this.saveAs, this.update, this.revert, this.edit), this.dialog);
+    this.root.append(el("h2", { textContent: "Presets" }), this.chips, el("div", { className: "acts" }, this.saveAs, this.update, this.revert, el("span", { className: "gap" }), this.star, this.edit), this.dialog);
     this.dialog.onclick = (e) => { if (e.target === this.dialog) this.dialog.close(); }; // the backdrop
   }
 
-  set(presets: Preset[]) { this.presets = presets; this.render(); }
+  set(presets: Preset[], favourites: string[]) {
+    this.presets = presets;
+    this.favourites = new Set(favourites);
+    this.render();
+  }
+
+  /** The preset that is on, or the scene's defaults. */
+  private current() { return this.base?.id ?? (this.scene && defaultId(this.scene.id)); }
 
   setState(s: ServerState, scene?: SceneInfo) {
     if (s.sceneId !== this.state?.sceneId) this.dialog.close();
@@ -63,18 +75,24 @@ export class Looks {
     if (this.root.hidden || !s || !scene) return;
     const mine = this.presets.filter((p) => p.sceneId === scene.id);
     this.base = mine.find((p) => p.id === s.preset);
-    const edited = this.edited();
+    const edited = this.edited(), starred = (p: Preset | null) => this.favourites.has(p?.id ?? defaultId(scene.id));
     // redrawn only when something shows: this runs on every slider move
-    const key = JSON.stringify([scene.id, mine.map((p) => [p.id, p.name]), s.preset, edited]);
+    const key = JSON.stringify([scene.id, mine.map((p) => [p.id, p.name, starred(p)]), starred(null), s.preset, edited]);
     if (key === this.drawn) return;
     this.drawn = key;
     this.chips.replaceChildren(...[null, ...mine].map((p) => {
       const on = (p?.id ?? null) === (this.base?.id ?? null);
-      const b = el("button", { type: "button", textContent: p?.name ?? "Default", className: on && edited ? "edited" : "", onclick: () => this.apply(p && this.presets.find((x) => x.id === p.id) || null) });
+      const name = p?.name ?? "Default", fav = starred(p);
+      const b = el("button", { type: "button", textContent: name, className: `${on && edited ? "edited" : ""} ${fav ? "fav" : ""}`, onclick: () => this.apply(p && this.presets.find((x) => x.id === p.id) || null) });
       b.setAttribute("aria-pressed", String(on && !edited));
-      if (on && edited) b.title = b.ariaLabel = `${p?.name ?? "Default"}, changed since`;
+      if (fav) b.ariaLabel = `${name}, favourite`;
+      if (on && edited) b.title = b.ariaLabel = `${name}${fav ? ", favourite" : ""}, changed since`;
       return b;
     }));
+    const fav = starred(this.base ?? null);
+    this.star.setAttribute("aria-pressed", String(fav));
+    this.star.ariaLabel = `Favourite: ${this.base?.name ?? "Default"}`;
+    this.star.title = fav ? "Remove from the favourites, the presets in Home Assistant" : "Add to the favourites, the presets in Home Assistant";
     this.update.hidden = this.edit.hidden = !this.base || !!this.base.builtin; // built-in ones stay as they are: Save as… makes your own
     this.update.disabled = this.revert.disabled = !edited;
     this.revert.textContent = this.base ? "Revert" : "Reset";
@@ -117,7 +135,8 @@ export class Looks {
   }
 
   private remove(p: Preset) {
+    const favourite = this.favourites.has(p.id);
     this.send({ type: "deletePreset", id: p.id });
-    this.toast.show(`Deleted ${p.name}`, { label: "Undo", run: () => this.send({ type: "savePreset", sceneId: p.sceneId, name: p.name, params: p.params }) });
+    this.toast.show(`Deleted ${p.name}`, { label: "Undo", run: () => this.send({ type: "savePreset", sceneId: p.sceneId, name: p.name, params: p.params, favourite }) });
   }
 }

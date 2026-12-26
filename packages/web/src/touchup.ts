@@ -96,7 +96,7 @@ function redraw(sus = suspicious(editor!.coords, editor!.reviewed)) {
 function render() {
   const notes: string[] = [];
   if (session.dropped || !session.coords) notes.push("Not connected to the server.");
-  else if (lightOn && session.state?.wled.on === false) notes.push("WLED is switched off, so nothing lights up. You can still edit.");
+  else if (lightOn && session.state?.streaming === false) notes.push("The lights are switched off, so nothing lights up. You can still edit.");
   else if (lightOn && session.state && !session.state.wled.reachable) notes.push("The server can't reach WLED, so the LED may not light. You can still edit.");
   const html = notes.map((n) => `<div class="note warn">${n}</div>`).join("") + (status ? `<div class="note ${statusError ? "err" : "warn"}" id=status></div>` : "");
   const box = $("notes");
@@ -345,7 +345,7 @@ let ticks = 0;
 let seen = "";
 setInterval(() => {
   if (++ticks % 3 === 0 && !document.hidden && (session.dropped || !session.coords)) void connect();
-  const now = JSON.stringify([session.dropped, session.state?.wled]);
+  const now = JSON.stringify([session.dropped, session.state?.wled, session.state?.streaming]);
   if (now !== seen && !drag) { seen = now; render(); }
 }, 1000);
 

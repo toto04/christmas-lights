@@ -22,7 +22,7 @@ Some are firm, some are recommendations. Treat the recommendations as the defaul
 |---|---|---|
 | LEDs | firm | 800 WS2812B in 4 strands × 200, ESP32-S3 with 4 WLED outputs |
 | Where animations are computed | recommended | On the server. The ESP32 is a thin receiver. |
-| ESP32 firmware | recommended | Stock **WLED**: DDP receiver, native Home Assistant integration, fallback effects when the stream stops. A custom firmware is a possible later upgrade. |
+| ESP32 firmware | recommended | Stock **WLED**: DDP receiver, and nothing else: it **never lights the tree by itself**, it goes dark when the stream stops (firm, owner's wish). A custom firmware is a possible later upgrade. |
 | Transport | recommended | **DDP** over UDP (port 4048). Always send the latest frame, with no buffering. |
 | Calibration capture | recommended | Web page in Safari on iPhone (`getUserMedia`, HTTPS required) with a closed loop to the server. Fallback: upload a native camera video. |
 | Calibration math | recommended | Binary/Manchester-coded LED IDs, so correspondences come for free. Then multi-view reconstruction (SfM / bundle adjustment). No phone IMU needed. |

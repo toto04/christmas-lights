@@ -1,7 +1,7 @@
 // Server wiring: engine + render loop + HTTP/WS. Dependencies are injected so it can be tested with a fake engine.
 import { coordsToGiftCsv, parseCoords } from "@xmas/engine";
 import { CLIPS_ID, SceneMemory, calFrameMask, calSequence, cleanParams, encodePicture, sameLook } from "@xmas/engine";
-import type { ClientMsg, Coords, Engine, Preset, ServerMsg, ServerState } from "@xmas/engine";
+import type { ClientMsg, Coords, Engine, PlugState, Preset, ServerMsg, ServerState } from "@xmas/engine";
 import { STEP_MS, liveFrame } from "@xmas/engine/calibration/live-code.ts";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
@@ -20,8 +20,6 @@ export interface AppOpts {
   webDist: string;
   ddp?: Pick<DdpSender, "send"> | null;
   streaming?: boolean;
-  /** Switches the lights themselves (WLED). With it, nothing is streamed until WLED has said that it is on. */
-  power?: (on: boolean) => Promise<void>;
   clips?: ClipLibrary;
   /** What every scene was last set to, and the presets. */
   memory?: SceneMemory;
@@ -35,7 +33,8 @@ export function createApp(opts: AppOpts) {
   const memory = opts.memory ?? new SceneMemory(engine.scenes);
   let mode: ServerState["mode"] = "show";
   let streaming = opts.streaming ?? true;
-  let wled: WledStatus = { reachable: false, on: null };
+  let wled: WledStatus = { reachable: false, held: false };
+  let plug: PlugState | undefined;
   let calLevel = 128;
   let calMask: Uint8Array | null = null;
   let calRun: ReturnType<typeof setTimeout> | null = null; // shows the next step of the colour code
@@ -50,8 +49,9 @@ export function createApp(opts: AppOpts) {
 
   const getState = (): ServerState => {
     const e = engine.state;
-    return { mode, streaming, sceneId: e.sceneId, params: e.params, preset: memory.base(e.sceneId), output: e.output, wled };
+    return { mode, streaming, sceneId: e.sceneId, params: e.params, preset: memory.base(e.sceneId), output: e.output, wled: { reachable: wled.reachable }, plug };
   };
+  const presetsMsg = (): ServerMsg => ({ type: "presets", presets: memory.presets(), favourites: memory.favourites().map((p) => p.id) });
   const server: Bun.Server<undefined> = Bun.serve<undefined>({
     port: opts.httpPort,
     fetch: (req, srv): Promise<Response | undefined> => handleHttp(req, srv),
@@ -60,7 +60,7 @@ export function createApp(opts: AppOpts) {
         ws.subscribe("all");
         ws.send(JSON.stringify({ type: "hello", coords, scenes: sceneInfos(), state: getState() } satisfies ServerMsg));
         ws.send(JSON.stringify({ type: "media", media: media() } satisfies ServerMsg));
-        ws.send(JSON.stringify({ type: "presets", presets: memory.presets() } satisfies ServerMsg));
+        ws.send(JSON.stringify(presetsMsg()));
         if (clips) ws.send(JSON.stringify({ type: "clips", clips: clips.list() } satisfies ServerMsg));
       },
       message(ws, raw) {
@@ -68,10 +68,6 @@ export function createApp(opts: AppOpts) {
           const m = JSON.parse(String(raw)) as ClientMsg;
           if (m.type === "picture") {
             if (m.on) viewers.add(ws); else viewers.delete(ws);
-            return;
-          }
-          if (m.type === "setPower") {
-            setPower(!!m.on).catch((e) => ws.send(JSON.stringify({ type: "error", message: e.message } satisfies ServerMsg)));
             return;
           }
           handleMsg(m);
@@ -108,7 +104,7 @@ export function createApp(opts: AppOpts) {
   };
 
   function presetsChanged() {
-    broadcast({ type: "presets", presets: memory.presets() });
+    broadcast(presetsMsg());
     opts.onPresets?.(memory.savedPresets());
     for (const cb of presetListeners) cb();
   }
@@ -138,20 +134,8 @@ export function createApp(opts: AppOpts) {
     };
   }
 
-  function wledOff() {
-    return wled.on === false || (!!opts.power && wled.on === null); // last known value, also while WLED is unreachable
-  }
-  async function setPower(on: boolean) {
-    if (!opts.power) throw new Error("there is no WLED to switch");
-    if (!on) output(new Uint8Array(3 * coords.led_count)); // dark at once: WLED holds the last frame for a while
-    try {
-      await opts.power(on);
-    } finally {
-      changed(); // also after a failure, for the switch that was tapped
-    }
-  }
   function output(frame: Uint8Array) {
-    if (ddp && streaming && !wledOff()) ddp.send(frame);
+    if (ddp && streaming && wled.reachable && !wled.held) ddp.send(frame);
   }
 
   /** The colour code follows the clock rather than the render loop, so that every step lasts equally long. */
@@ -184,11 +168,10 @@ export function createApp(opts: AppOpts) {
         break;
       }
       case "applyPreset": {
-        const p = m.id === null ? null : memory.find(m.id);
-        if (p && p.sceneId !== engine.state.sceneId) show(p.sceneId);
-        const { sceneId } = engine.state;
-        engine.setParams(memory.look(sceneId, m.id));
-        memory.setBase(sceneId, m.id);
+        const { sceneId, preset } = m.id === null ? { sceneId: engine.state.sceneId, preset: null } : memory.target(m.id);
+        if (sceneId !== engine.state.sceneId) show(sceneId);
+        engine.setParams(memory.look(sceneId, preset));
+        memory.setBase(sceneId, preset);
         break;
       }
       case "savePreset": {
@@ -196,13 +179,18 @@ export function createApp(opts: AppOpts) {
         // somebody else may have just switched scene
         if (!m.params && s.sceneId !== m.sceneId) throw new Error("that scene is no longer on: nothing was saved");
         const p = memory.save(m.sceneId, m.name, m.params ?? s.params);
+        if (m.favourite) memory.setFavourite(p.id, true);
         if (s.sceneId === p.sceneId && sameLook(specs(p.sceneId), s.params, p.params)) memory.setBase(p.sceneId, p.id);
         presetsChanged();
         break;
       }
       case "renamePreset": memory.rename(m.id, m.name); presetsChanged(); break;
       case "deletePreset": memory.remove(m.id); presetsChanged(); break;
-      case "setStreaming": streaming = m.on; break;
+      case "setFavourite": memory.setFavourite(m.id, !!m.on); presetsChanged(); break;
+      case "setStreaming":
+        if (!m.on) output(new Uint8Array(3 * n)); // dark at once: WLED holds the last frame for a while
+        streaming = !!m.on;
+        break;
       case "setOutput": engine.setOutput(m.output); break;
       case "input": engine.input(m); return; // high rate, no state change
       case "cal.start":
@@ -276,12 +264,8 @@ export function createApp(opts: AppOpts) {
         if (p || isDefault) handleMsg({ type: "applyPreset", id: p?.id ?? null });
         return Response.json(getState());
       }
-      if (p === "/api/streaming" && req.method === "POST") {
-        handleMsg({ type: "setStreaming", on: !!((await req.json()) as { on: boolean }).on });
-        return Response.json(getState());
-      }
       if (p === "/api/power" && req.method === "POST") {
-        await setPower(!!((await req.json()) as { on: boolean }).on);
+        handleMsg({ type: "setStreaming", on: !!((await req.json()) as { on: boolean }).on });
         return Response.json(getState());
       }
       if (p.startsWith("/api/audio/")) return await serveAudio(req, p.slice("/api/audio/".length));
@@ -371,10 +355,14 @@ export function createApp(opts: AppOpts) {
     getState,
     listScenes: () => engine.scenes.map((s) => ({ id: s.id, name: s.name })),
     setScene: (id) => handleMsg({ type: "setScene", id }),
-    listPresets: () => memory.presets().filter((p) => engine.scenes.some((s) => s.id === p.sceneId)),
+    listFavourites: () => memory.favourites(),
     applyPreset: (id) => handleMsg({ type: "applyPreset", id }),
     setStreaming: (on) => handleMsg({ type: "setStreaming", on }),
     setOutput: (o) => handleMsg({ type: "setOutput", output: o }),
+    setPlug(p) {
+      plug = p;
+      broadcast({ type: "state", state: getState() }); // nothing to save, or to tell Home Assistant
+    },
     onState(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);

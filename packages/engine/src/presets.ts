@@ -65,6 +65,9 @@ export function sameLook(specs: ParamSpec[], a?: ParamValues, b?: ParamValues): 
   return specs.every((s) => sameValue(s, x[s.key], y[s.key]));
 }
 
+/** What a scene's defaults are called where presets are listed by id: they can be a favourite too. */
+export const defaultId = (sceneId: string) => `default/${sceneId}`;
+
 const same = (p: Preset, sceneId: string, name: string) => p.sceneId === sceneId && p.name.toLowerCase() === name.toLowerCase();
 
 const isPreset = (p: any): p is Preset =>
@@ -75,9 +78,10 @@ export class SceneMemory {
   private common: ParamValues = {}; // shared parameters that differ from their default
   private list: Preset[] = [];
   private builtin: Preset[];
+  private favs: Set<string>;
 
   /** Anything unusable in the saved data is dropped; what belongs to scenes this version doesn't have is kept. */
-  constructor(private defs: { id: string; params: ParamSpec[]; presets?: Record<string, ParamValues> }[], saved: { scenes?: unknown; shared?: unknown; presets?: unknown } = {}) {
+  constructor(private defs: { id: string; params: ParamSpec[]; presets?: Record<string, ParamValues> }[], saved: { scenes?: unknown; shared?: unknown; presets?: unknown; favourites?: unknown } = {}) {
     this.builtin = defs.flatMap((d) => Object.entries(d.presets ?? {}).map(([name, params]): Preset => ({
       id: `builtin/${d.id}/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, sceneId: d.id, name, params: lookOf(d.params, params), builtin: true,
     })));
@@ -87,6 +91,8 @@ export class SceneMemory {
     // files from before parameters were shared have them in the scenes
     else for (const d of defs) Object.assign(this.common, cleanParams(d.params.filter((s) => s.shared), this.scenes.get(d.id)?.params));
     if (Array.isArray(saved.presets)) this.list = saved.presets.filter(isPreset);
+    // files from before there were favourites: start with the presets somebody cared to save
+    this.favs = new Set(Array.isArray(saved.favourites) ? saved.favourites.filter((x) => typeof x === "string") : this.list.map((p) => p.id));
   }
 
   private specs(sceneId: string): ParamSpec[] {
@@ -151,6 +157,27 @@ export class SceneMemory {
     return lookOf(this.specs(sceneId), preset === null ? undefined : this.find(preset).params);
   }
 
+  /** The favourites in the order they are listed: scene by scene, its defaults first. */
+  favourites(): Pick<Preset, "id" | "sceneId" | "name">[] {
+    const all = this.presets();
+    return this.defs.flatMap((d) => [{ id: defaultId(d.id), sceneId: d.id, name: "Default" }, ...all.filter((p) => p.sceneId === d.id)])
+      .filter((p) => this.favs.has(p.id)).map(({ id, sceneId, name }) => ({ id, sceneId, name }));
+  }
+
+  setFavourite(id: string, on: boolean) {
+    this.target(id);
+    if (on) this.favs.add(id); else this.favs.delete(id);
+  }
+
+  /** What to keep in a file: also the ones this version doesn't have. */
+  savedFavourites(): string[] { return [...this.favs]; }
+
+  /** The scene of a preset or of defaultId(), and the preset; null: the defaults. */
+  target(id: string): { sceneId: string; preset: string | null } {
+    const d = this.defs.find((x) => defaultId(x.id) === id);
+    return d ? { sceneId: d.id, preset: null } : { sceneId: this.find(id).sceneId, preset: id };
+  }
+
   /** A name the scene already has is overwritten: that's how a preset is updated. */
   save(sceneId: string, name: unknown, params: ParamValues): Preset {
     const look = lookOf(this.specs(sceneId), params), n = this.name(name), old = this.named(sceneId, n);
@@ -169,6 +196,7 @@ export class SceneMemory {
   remove(id: string) {
     this.own(id);
     this.list = this.list.filter((x) => x.id !== id);
+    this.favs.delete(id);
   }
 
   /** The scene's preset of that name, whatever its capitals. */

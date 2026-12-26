@@ -15,6 +15,7 @@ interface SavedState {
   sceneId?: string;
   params?: ParamValues; // of that scene
   scenes?: Record<string, SavedScene>; // every scene as it was last seen
+  favourites?: string[]; // ids of presets
   shared?: ParamValues; // parameters that all scenes share: where the viewer is
   output?: Partial<OutputSettings>;
   streaming?: boolean;
@@ -75,7 +76,7 @@ const presets = await readJson(presetsPath).catch(async (e) => {
   await rename(presetsPath, `${presetsPath}.bad`);
   return null;
 });
-const memory = new SceneMemory(scenes, { scenes: saved.scenes, shared: saved.shared, presets });
+const memory = new SceneMemory(scenes, { scenes: saved.scenes, shared: saved.shared, presets, favourites: saved.favourites });
 if (!saved.scenes) {
   if (saved.clipParams) memory.remember(CLIPS_ID, saved.clipParams);
   if (scenes.some((s) => s.id === saved.sceneId)) memory.remember(saved.sceneId!, saved.params ?? {});
@@ -88,21 +89,22 @@ let persistTimer: ReturnType<typeof setTimeout> | undefined;
 const persist = (s: ServerState) => {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    const out: SavedState = { sceneId: s.sceneId, params: s.params, scenes: memory.savedScenes(), shared: memory.savedShared(), output: s.output, streaming: s.streaming };
+    const out: SavedState = { sceneId: s.sceneId, params: s.params, scenes: memory.savedScenes(), favourites: memory.savedFavourites(), shared: memory.savedShared(), output: s.output, streaming: s.streaming };
     writeJson(statePath, out);
   }, 500);
 };
 
 const ddp = config.wledHost ? new DdpSender(config.wledHost) : null;
-const wled = config.wledHost ? startWledPoll(config.wledHost, (s) => app.setWled(s)) : null; // first answer: after app exists
 const app = createApp({
   engine, coords, ddp,
   httpPort: config.httpPort, fps: config.fps, dataDir: config.dataDir, webDist: config.webDist,
   streaming: saved.streaming ?? true,
-  clips, memory, power: wled?.setPower,
+  clips, memory,
   onPersist: persist,
   onPresets: (p) => writeJson(presetsPath, p),
 });
+
+if (config.wledHost) startWledPoll(config.wledHost, app.setWled);
 
 if (config.mqttUrl) {
   try {

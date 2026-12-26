@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SceneMemory, cleanParams, sameLook } from "./presets.ts";
+import { SceneMemory, cleanParams, defaultId, sameLook } from "./presets.ts";
 import type { ParamSpec } from "./types.ts";
 
 const specs: ParamSpec[] = [
@@ -106,4 +106,26 @@ test("where the viewer is: shared by the scenes that have it, outside presets an
   expect(m.recall("one")).toEqual({ speed: 0.5 });
   // saved before it was shared
   expect(new SceneMemory(d, { scenes: { one: { params: { az: 120, speed: 2 } } } }).recall("two")).toEqual({ az: 120 });
+});
+
+test("favourites: presets of any kind and scenes' defaults, scene by scene; they survive renaming and go with the preset", () => {
+  const d = [{ id: "one", params: specs, presets: { Fast: { speed: 2 } } }, { id: "two", params: specs }];
+  const m = new SceneMemory(d);
+  const own = m.save("two", "Mine", { speed: 1.5 });
+  expect(m.favourites()).toEqual([]);
+  for (const id of [own.id, defaultId("two"), "builtin/one/fast"]) m.setFavourite(id, true);
+  const names = (x = m) => x.favourites().map((p) => `${p.sceneId}/${p.name}`);
+  m.rename(own.id, "Ours");
+  expect(names()).toEqual(["one/Fast", "two/Default", "two/Ours"]);
+  expect(() => m.setFavourite("nope", true)).toThrow("no longer");
+  expect(m.target(defaultId("two"))).toEqual({ sceneId: "two", preset: null });
+  expect(m.target(own.id)).toEqual({ sceneId: "two", preset: own.id });
+  const later = new SceneMemory(d, { presets: m.savedPresets(), favourites: [...m.savedFavourites(), "builtin/future/x", 3] });
+  expect(names(later)).toEqual(names());
+  expect(later.savedFavourites()).toContain("builtin/future/x");
+  m.setFavourite("builtin/one/fast", false);
+  m.remove(own.id);
+  expect(m.savedFavourites()).toEqual([defaultId("two")]);
+  // from before there were favourites
+  expect(names(new SceneMemory(d, { presets: [own] }))).toEqual(["two/Mine"]);
 });

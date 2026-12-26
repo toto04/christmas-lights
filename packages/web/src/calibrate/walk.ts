@@ -239,7 +239,7 @@ async function begin() {
         camera.video.id = "video";
         $("video").replaceWith(camera.video);
       }
-      if (session.state?.wled.on === false) throw new Error("WLED is switched off. Turn it on and retry.");
+      if (session.state?.wled.reachable === false) throw new Error("The lights don't answer. Switch them on in the portal, wait until they shine and retry.");
       if (!session.state?.streaming) session.send({ type: "setStreaming", on: true });
     }
     session.send({ type: "cal.run", level });

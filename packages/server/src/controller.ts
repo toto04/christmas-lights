@@ -1,17 +1,20 @@
 // SHARED CONTRACT between server core (T03) and the HA bridge (T08).
-import type { OutputSettings, ServerState } from "@xmas/engine";
+import type { OutputSettings, PlugState, ServerState } from "@xmas/engine";
 
 export interface Controller {
   getState(): ServerState;
   listScenes(): { id: string; name: string }[];
   setScene(id: string): void;
-  listPresets(): { id: string; sceneId: string; name: string }[];
-  /** Switches to its scene too. null = the defaults of the scene that is on. */
-  applyPreset(id: string | null): void;
+  /** Presets, and defaults of scenes under defaultId(). */
+  listFavourites(): { id: string; sceneId: string; name: string }[];
+  /** Switches to its scene too. */
+  applyPreset(id: string): void;
   setStreaming(on: boolean): void;
   setOutput(o: Partial<OutputSettings>): void;
+  /** What Home Assistant says about the plug of the LED supply. */
+  setPlug(p: PlugState): void;
   /** Called on every state change. Returns an unsubscribe function. */
   onState(cb: (s: ServerState) => void): () => void;
-  /** Called when a preset is added, renamed or removed. Returns an unsubscribe function. */
+  /** Called when a preset or a favourite is added, renamed or removed. Returns an unsubscribe function. */
   onPresets(cb: () => void): () => void;
 }

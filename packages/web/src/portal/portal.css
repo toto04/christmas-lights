@@ -91,7 +91,11 @@ summary .count { font-weight: 400; color: var(--muted); }
 .chips button.edited { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--bulb); background: var(--raised); color: var(--text); }
 .acts { display: flex; gap: 6px; margin-top: 8px; }
 .acts button { padding: 7px 11px; font-size: 13px; }
-.acts .icon { width: 34px; height: 34px; padding: 0; margin-left: auto; }
+.acts .gap { flex: 1; }
+.acts .icon { width: 34px; height: 34px; padding: 0; }
+.star[aria-pressed=true] { color: var(--bulb); }
+.star[aria-pressed=true] path { fill: currentColor; }
+.chips button.fav::before { content: "★"; margin-right: 5px; font-size: .85em; opacity: .8; }
 
 dialog { width: min(340px, calc(100vw - 32px)); margin-top: 16vh; border: 1px solid var(--line); border-radius: 16px; padding: 18px; background: var(--panel); color: var(--text); }
 dialog::backdrop { background: rgba(2, 5, 4, .65); }
